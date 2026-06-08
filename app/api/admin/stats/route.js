@@ -1,7 +1,17 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
 
+// Fix A: was missing auth entirely — added checkAdmin guard
+async function checkAdmin() {
+  const cookieStore = await cookies();
+  return cookieStore.get('admin_session')?.value === 'authenticated';
+}
+
 export async function GET() {
+  // Fix A: protect this endpoint
+  if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   const [
     { count: orders },
     { count: pending },
