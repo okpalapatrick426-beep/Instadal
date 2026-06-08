@@ -16,6 +16,9 @@ export const metadata = {
     'gadget delivery Nigeria', 'mall delivery Nigeria',
   ],
   metadataBase: new URL('https://instadal.vercel.app'),
+  verification: {
+    google: '_wGGLgzB3z1i0qVwXB5cBDwppid8ufzUEJXChMOJYAk',
+  },
   openGraph: {
     title: 'Instadal – Fast Delivery Across Nigeria',
     description: 'Order food, groceries, packages and more. Delivered fast across Nigeria.',
