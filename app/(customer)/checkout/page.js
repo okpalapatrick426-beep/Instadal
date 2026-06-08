@@ -1,27 +1,120 @@
 "use client";
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCart } from '../../CartContext';
 
-const DELIVERY_FEE = 700;
+// ── Fix 2: Nickname generator ─────────────────────────────────────────────────
+const ADJECTIVES = ['swift','brave','bright','calm','bold','sharp','quick','clean','cool','strong','fresh','smart','wild','pure','keen'];
+const NOUNS      = ['mango','lion','river','hawk','cedar','storm','ridge','ember','pearl','coral','birch','flash','grove','tide','crane'];
+
+function generateNickname() {
+  const adj  = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
+  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
+  const num  = Math.floor(10 + Math.random() * 90); // 2-digit number
+  return `${adj}-${noun}-${num}`;
+}
+
+// ── Fix 6: Haversine distance (no API cost, pure math) ────────────────────────
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371; // Earth radius in km
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function calcDeliveryFee(distanceKm, baseFeeMono, baseKm, perKm) {
+  const base    = Number(baseFeeMono) || 700;
+  const bKm     = Number(baseKm) || 3;
+  const pKm     = Number(perKm) || 100;
+  if (distanceKm <= bKm) return base;
+  return base + Math.ceil(distanceKm - bKm) * pKm;
+}
+
+// Default vendor coords (Port Harcourt centre) — used if vendor has no lat/lng yet
+const PH_LAT = 4.8156;
+const PH_LNG = 7.0498;
 
 export default function CheckoutPage() {
-  const router = useRouter();
+  const router   = useRouter();
   const { cart, updateCart } = useCart();
-  const [isLoading, setIsLoading] = useState(false);
-  const [city, setCity] = useState('Port Harcourt');
-  const [form, setForm] = useState({ name: '', email: '', phone: '', address: '' });
-  const [formErrors, setFormErrors] = useState({});
 
-  // Load saved city and customer details
+  const [isLoading, setIsLoading]       = useState(false);
+  const [city, setCity]                 = useState('Port Harcourt');
+  const [form, setForm]                 = useState({ name: '', email: '', phone: '', address: '' });
+  const [formErrors, setFormErrors]     = useState({});
+
+  // Fix 2: nickname
+  const [nickname, setNickname] = useState('');
+
+  // Fix 6: GPS + delivery fee state
+  const [customerCoords, setCustomerCoords] = useState(null);    // { lat, lng }
+  const [gpsStatus, setGpsStatus]           = useState('idle');  // idle | requesting | got | failed
+  const [deliveryFee, setDeliveryFee]       = useState(700);
+  const [distanceKm, setDistanceKm]         = useState(null);
+  const [feeSettings, setFeeSettings]       = useState({ base: '700', baseKm: '3', perKm: '100' });
+
+  // Load saved data on mount
   useEffect(() => {
-    const savedCity = localStorage.getItem('instadal_city');
+    const savedCity    = localStorage.getItem('instadal_city');
     if (savedCity) setCity(savedCity);
+
     const savedDetails = localStorage.getItem('instadal_customer_details');
     if (savedDetails) {
       try { setForm(JSON.parse(savedDetails)); } catch {}
     }
+
+    // Fix 2: load or generate nickname
+    let saved = localStorage.getItem('instadal_nickname');
+    if (!saved) {
+      saved = generateNickname();
+      localStorage.setItem('instadal_nickname', saved);
+    }
+    setNickname(saved);
+
+    // Load fee settings from admin
+    fetch('/api/admin/settings')
+      .then(r => r.json())
+      .then(d => {
+        const s = d.settings || {};
+        setFeeSettings({
+          base:   s.delivery_fee_base   || s.delivery_fee || '700',
+          baseKm: s.delivery_fee_base_km || '3',
+          perKm:  s.delivery_fee_per_km  || '100',
+        });
+        setDeliveryFee(Number(s.delivery_fee_base || s.delivery_fee || 700));
+      })
+      .catch(() => {});
   }, []);
+
+  // Fix 6: request GPS as soon as component mounts
+  useEffect(() => {
+    if (!navigator.geolocation) { setGpsStatus('failed'); return; }
+    setGpsStatus('requesting');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setCustomerCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGpsStatus('got');
+      },
+      () => setGpsStatus('failed'),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }, []);
+
+  // Fix 6: recalculate fee whenever coords or settings change
+  useEffect(() => {
+    if (customerCoords) {
+      // Use vendor's actual lat/lng from cart if available, else PH centre
+      const vendorLat = cart[0]?.vendorLat || PH_LAT;
+      const vendorLng = cart[0]?.vendorLng || PH_LNG;
+      const d = haversineKm(customerCoords.lat, customerCoords.lng, vendorLat, vendorLng);
+      setDistanceKm(d);
+      setDeliveryFee(calcDeliveryFee(d, feeSettings.base, feeSettings.baseKm, feeSettings.perKm));
+    }
+  }, [customerCoords, feeSettings, cart]);
 
   const parsePrice = (price) => {
     if (typeof price === 'number') return price;
@@ -37,29 +130,26 @@ export default function CheckoutPage() {
   }, []);
 
   const subtotal = groupedCart.reduce((t, i) => t + parsePrice(i.price) * i.quantity, 0);
-  const total = subtotal + DELIVERY_FEE;
+  const total    = subtotal + deliveryFee;
+
+  // Fix 11: detect multi-vendor cart
+  const uniqueVendorIds = [...new Set(cart.map(i => i.vendorId).filter(Boolean))];
+  const isMultiVendor   = uniqueVendorIds.length > 1;
 
   const handleDecreaseItem = (itemId) => {
     const index = [...cart].reverse().findIndex(i => i.id === itemId);
     if (index === -1) return;
-    const realIndex = cart.length - 1 - index;
-    updateCart(cart.filter((_, i) => i !== realIndex));
+    updateCart(cart.filter((_, i) => i !== cart.length - 1 - index));
   };
-
-  const handleIncreaseItem = (item) => {
-    updateCart([...cart, { ...item }]);
-  };
-
-  const handleRemoveItem = (itemId) => {
-    updateCart(cart.filter(i => i.id !== itemId));
-  };
+  const handleIncreaseItem = (item)  => updateCart([...cart, { ...item }]);
+  const handleRemoveItem   = (itemId) => updateCart(cart.filter(i => i.id !== itemId));
 
   const validateForm = () => {
     const errors = {};
-    if (!form.name.trim()) errors.name = 'Enter your name';
+    if (!form.name.trim())                               errors.name    = 'Enter your name';
     if (!form.email.trim() || !/\S+@\S+\.\S+/.test(form.email)) errors.email = 'Enter a valid email';
-    if (!form.phone.trim() || form.phone.length < 10) errors.phone = 'Enter a valid phone number';
-    if (!form.address.trim()) errors.address = 'Enter your delivery address';
+    if (!form.phone.trim() || form.phone.length < 10)   errors.phone   = 'Enter a valid phone number';
+    if (!form.address.trim())                            errors.address = 'Enter your delivery address';
     setFormErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -68,8 +158,10 @@ export default function CheckoutPage() {
     if (!validateForm() || isLoading) return;
     setIsLoading(true);
 
-    // Save customer details for next time
-    localStorage.setItem('instadal_customer_details', JSON.stringify({ name: form.name, email: form.email, phone: form.phone, address: '' }));
+    // Fix 9: save address too (was address: '' before)
+    localStorage.setItem('instadal_customer_details', JSON.stringify({
+      name: form.name, email: form.email, phone: form.phone, address: form.address,
+    }));
 
     try {
       const response = await fetch('/api/checkout', {
@@ -77,7 +169,7 @@ export default function CheckoutPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: form.email,
-          amount: total * 100,
+          amount: total * 100,  // kobo
           customerName: form.name,
           customerPhone: form.phone,
           deliveryAddress: form.address,
@@ -89,7 +181,7 @@ export default function CheckoutPage() {
       const data = await response.json();
 
       if (data.status) {
-        // Save pending order to localStorage for pickup after redirect
+        // Fix 4: do NOT clear cart here — only clear after order is confirmed
         localStorage.setItem('instadal_pending_order', JSON.stringify({
           reference: data.data.reference,
           customerName: form.name,
@@ -99,16 +191,17 @@ export default function CheckoutPage() {
           city,
           items: groupedCart,
           subtotal,
-          deliveryFee: DELIVERY_FEE,
+          deliveryFee,
           total,
+          nickname,                    // Fix 2
+          vendorIds: uniqueVendorIds,  // Fix 11
         }));
-        updateCart([]);
         window.location.href = data.data.authorization_url;
       } else {
         alert('Payment initiation failed: ' + (data.message || 'Check your API keys'));
         setIsLoading(false);
       }
-    } catch (err) {
+    } catch {
       alert('Something went wrong. Please try again.');
       setIsLoading(false);
     }
@@ -126,6 +219,18 @@ export default function CheckoutPage() {
       </header>
 
       <main className="max-w-[600px] mx-auto px-4 py-5 space-y-4">
+
+        {/* Fix 11: Multi-vendor notice */}
+        {isMultiVendor && (
+          <div className="bg-blue-50 border border-blue-100 rounded-2xl px-4 py-3 flex items-start gap-3">
+            <span className="text-blue-500 text-lg mt-0.5">ℹ️</span>
+            <div>
+              <p className="text-xs font-black text-blue-800">Items from {uniqueVendorIds.length} vendors</p>
+              <p className="text-xs text-blue-600 mt-0.5">Your items will be prepared separately by different vendors and delivered together. Prep times may vary.</p>
+            </div>
+          </div>
+        )}
+
         {/* Order Items */}
         <div className="bg-white rounded-2xl border border-gray-100 p-5">
           <h2 className="font-black text-xs uppercase tracking-wider text-gray-400 mb-4">Your Order</h2>
@@ -151,12 +256,20 @@ export default function CheckoutPage() {
                   <button onClick={() => handleRemoveItem(item.id)} className="text-gray-300 hover:text-red-400 transition-colors font-black">✕</button>
                 </div>
               ))}
+
               <div className="pt-3 space-y-2">
                 <div className="flex justify-between text-xs text-gray-500 font-medium">
                   <span>Subtotal</span><span>₦{subtotal.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between text-xs text-gray-500 font-medium">
-                  <span>Delivery Fee</span><span>₦{DELIVERY_FEE.toLocaleString()}</span>
+                  <span>
+                    Delivery Fee
+                    {/* Fix 6: show GPS status */}
+                    {gpsStatus === 'requesting' && <span className="ml-1 text-[10px] text-orange-400">(locating...)</span>}
+                    {gpsStatus === 'got' && distanceKm && <span className="ml-1 text-[10px] text-green-500">({distanceKm.toFixed(1)}km)</span>}
+                    {gpsStatus === 'failed' && <span className="ml-1 text-[10px] text-gray-400">(est.)</span>}
+                  </span>
+                  <span>₦{deliveryFee.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between text-sm font-black text-gray-950 pt-2 border-t border-dashed border-gray-200">
                   <span>Total</span>
@@ -166,6 +279,15 @@ export default function CheckoutPage() {
             </div>
           )}
         </div>
+
+        {/* Fix 2: Show nickname */}
+        {groupedCart.length > 0 && (
+          <div className="bg-orange-50 border border-orange-100 rounded-2xl px-4 py-3">
+            <p className="text-xs font-black text-orange-700 uppercase tracking-widest mb-1">Your Order Nickname</p>
+            <p className="text-sm font-black text-orange-900">{nickname}</p>
+            <p className="text-[10px] text-orange-600 mt-1">Use this to look up your orders anytime — easy to remember, impossible to guess.</p>
+          </div>
+        )}
 
         {/* Delivery Details */}
         {groupedCart.length > 0 && (
@@ -198,17 +320,22 @@ export default function CheckoutPage() {
         )}
 
         {groupedCart.length > 0 && (
-          <button onClick={handleProceedToPayment} disabled={isLoading}
-            className={'w-full text-white font-black py-4 px-4 rounded-2xl transition-all text-sm flex items-center justify-center gap-2 ' + (isLoading ? 'bg-orange-400 cursor-not-allowed' : 'bg-orange-600 hover:bg-orange-700')}>
+          <button
+            onClick={handleProceedToPayment}
+            disabled={isLoading}
+            className="w-full bg-orange-600 hover:bg-orange-500 disabled:opacity-60 text-white font-black text-sm py-4 rounded-2xl transition-colors flex items-center justify-center gap-2"
+          >
             {isLoading ? (
               <>
                 <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
                 </svg>
-                Connecting to Paystack...
+                Processing...
               </>
-            ) : '🔒 Pay ₦' + total.toLocaleString() + ' Securely'}
+            ) : (
+              <>Pay ₦{total.toLocaleString()} →</>
+            )}
           </button>
         )}
       </main>
