@@ -3,33 +3,35 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
 const icons = {
-  back: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>,
-  plus: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>,
+  back:  <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>,
+  plus:  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>,
   trash: <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>,
   check: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>,
   globe: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>,
-  tag: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>,
-  cog: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
+  tag:   <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>,
+  cog:   <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
+  truck: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>,
 };
 
 export default function AdminSettings() {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [saveMsg, setSaveMsg] = useState(null);
+  const [loading, setLoading]   = useState(true);
+  const [saving, setSaving]     = useState(false);
+  const [saveMsg, setSaveMsg]   = useState(null);
 
-  // Cities
-  const [cities, setCities] = useState([]);
-  const [newCity, setNewCity] = useState('');
-
-  // Categories
+  const [cities, setCities]         = useState([]);
+  const [newCity, setNewCity]       = useState('');
   const [categories, setCategories] = useState([]);
   const [newCategory, setNewCategory] = useState('');
 
-  // Platform
-  const [deliveryFee, setDeliveryFee] = useState('700');
-  const [whatsappSupport, setWhatsappSupport] = useState('');
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  // Platform config
+  const [deliveryFeeBase, setDeliveryFeeBase]     = useState('700');  // base fee (covers first N km)
+  const [deliveryFeeBaseKm, setDeliveryFeeBaseKm] = useState('3');    // how many km the base fee covers
+  const [deliveryFeePerKm, setDeliveryFeePerKm]   = useState('100'); // ₦ per km after base km
+  const [whatsappSupport, setWhatsappSupport]       = useState('');
+  const [maintenanceMode, setMaintenanceMode]       = useState(false);
+  // Fix 13: nationwide delivery toggle
+  const [nationwideDelivery, setNationwideDelivery] = useState(false);
 
   useEffect(() => {
     fetch('/api/admin/settings')
@@ -42,9 +44,12 @@ export default function AdminSettings() {
         const s = d.settings;
         try { setCities(JSON.parse(s.cities || '[]')); } catch { setCities([]); }
         try { setCategories(JSON.parse(s.categories || '[]')); } catch { setCategories([]); }
-        setDeliveryFee(s.delivery_fee || '700');
+        setDeliveryFeeBase(s.delivery_fee_base || s.delivery_fee || '700');
+        setDeliveryFeeBaseKm(s.delivery_fee_base_km || '3');
+        setDeliveryFeePerKm(s.delivery_fee_per_km || '100');
         setWhatsappSupport(s.whatsapp_support || '');
         setMaintenanceMode(s.maintenance_mode === 'true');
+        setNationwideDelivery(s.nationwide_delivery === 'true');
         setLoading(false);
       });
   }, []);
@@ -64,15 +69,21 @@ export default function AdminSettings() {
       await Promise.all([
         saveSetting('cities', JSON.stringify(cities)),
         saveSetting('categories', JSON.stringify(categories)),
-        saveSetting('delivery_fee', deliveryFee),
+        saveSetting('delivery_fee_base', deliveryFeeBase),
+        saveSetting('delivery_fee_base_km', deliveryFeeBaseKm),
+        saveSetting('delivery_fee_per_km', deliveryFeePerKm),
+        // Keep legacy key in sync so checkout can read either
+        saveSetting('delivery_fee', deliveryFeeBase),
         saveSetting('whatsapp_support', whatsappSupport),
         saveSetting('maintenance_mode', String(maintenanceMode)),
+        saveSetting('nationwide_delivery', String(nationwideDelivery)),
       ]);
       setSaveMsg({ type: 'success', text: 'All settings saved.' });
     } catch {
       setSaveMsg({ type: 'error', text: 'Save failed. Try again.' });
     }
     setSaving(false);
+    setTimeout(() => setSaveMsg(null), 3000);
   };
 
   const addCity = () => {
@@ -81,7 +92,6 @@ export default function AdminSettings() {
     setCities(prev => [...prev, v]);
     setNewCity('');
   };
-
   const removeCity = (c) => setCities(prev => prev.filter(x => x !== c));
 
   const addCategory = () => {
@@ -90,7 +100,6 @@ export default function AdminSettings() {
     setCategories(prev => [...prev, v]);
     setNewCategory('');
   };
-
   const removeCategory = (c) => setCategories(prev => prev.filter(x => x !== c));
 
   const inputClass = "w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500 transition-colors";
@@ -130,7 +139,7 @@ export default function AdminSettings() {
           </div>
         )}
 
-        {/* Delivery Zones / Cities */}
+        {/* Delivery Cities */}
         <section className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-800 flex items-center gap-2">
             <span className="text-orange-500">{icons.globe}</span>
@@ -148,19 +157,14 @@ export default function AdminSettings() {
               {cities.length === 0 && <p className="text-gray-600 text-xs">No cities added yet.</p>}
             </div>
             <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Add new city (e.g. Enugu)"
-                value={newCity}
+              <input type="text" placeholder="Add new city (e.g. Enugu)" value={newCity}
                 onChange={e => setNewCity(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCity(); } }}
-                className={inputClass}
-              />
+                className={inputClass} />
               <button onClick={addCity} className="bg-orange-600 hover:bg-orange-500 text-white font-black text-sm px-4 rounded-xl flex items-center gap-1 transition-colors whitespace-nowrap">
                 {icons.plus} Add
               </button>
             </div>
-            <p className="text-[10px] text-gray-600">These appear in the customer location selector. Changes take effect on next app load.</p>
           </div>
         </section>
 
@@ -182,17 +186,54 @@ export default function AdminSettings() {
               {categories.length === 0 && <p className="text-gray-600 text-xs">No categories added yet.</p>}
             </div>
             <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Add category (e.g. Pharmacy)"
-                value={newCategory}
+              <input type="text" placeholder="Add category (e.g. Pharmacy)" value={newCategory}
                 onChange={e => setNewCategory(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCategory(); } }}
-                className={inputClass}
-              />
+                className={inputClass} />
               <button onClick={addCategory} className="bg-orange-600 hover:bg-orange-500 text-white font-black text-sm px-4 rounded-xl flex items-center gap-1 transition-colors whitespace-nowrap">
                 {icons.plus} Add
               </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Fix 6 + 13: Delivery Fee Config */}
+        <section className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-800 flex items-center gap-2">
+            <span className="text-orange-500">{icons.truck}</span>
+            <h2 className="font-black text-sm uppercase tracking-widest text-gray-400">Delivery Fee — Distance Pricing</h2>
+          </div>
+          <div className="p-5 space-y-4">
+            <p className="text-xs text-gray-500">
+              Fee formula: <span className="text-orange-400 font-black">Base Fee</span> covers first <span className="text-orange-400 font-black">Base KM</span>. After that, <span className="text-orange-400 font-black">Per KM Rate</span> × extra kilometres.
+            </p>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Base Fee (₦)</label>
+                <input type="number" value={deliveryFeeBase}
+                  onChange={e => setDeliveryFeeBase(e.target.value)}
+                  className={inputClass} min="0" placeholder="700" />
+                <p className="text-[10px] text-gray-600 mt-1">Minimum charge</p>
+              </div>
+              <div>
+                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Base KM</label>
+                <input type="number" value={deliveryFeeBaseKm}
+                  onChange={e => setDeliveryFeeBaseKm(e.target.value)}
+                  className={inputClass} min="1" placeholder="3" />
+                <p className="text-[10px] text-gray-600 mt-1">KM base fee covers</p>
+              </div>
+              <div>
+                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Per KM (₦)</label>
+                <input type="number" value={deliveryFeePerKm}
+                  onChange={e => setDeliveryFeePerKm(e.target.value)}
+                  className={inputClass} min="0" placeholder="100" />
+                <p className="text-[10px] text-gray-600 mt-1">After base KM</p>
+              </div>
+            </div>
+            <div className="bg-gray-800 rounded-xl px-4 py-3 text-xs text-gray-400">
+              <span className="font-black text-white">Example: </span>
+              5km order → ₦{Number(deliveryFeeBase) + Math.max(0, (5 - Number(deliveryFeeBaseKm))) * Number(deliveryFeePerKm)} &nbsp;·&nbsp;
+              10km order → ₦{Number(deliveryFeeBase) + Math.max(0, (10 - Number(deliveryFeeBaseKm))) * Number(deliveryFeePerKm)}
             </div>
           </div>
         </section>
@@ -204,28 +245,31 @@ export default function AdminSettings() {
             <h2 className="font-black text-sm uppercase tracking-widest text-gray-400">Platform Config</h2>
           </div>
           <div className="p-5 space-y-4">
-            <div>
-              <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Flat Delivery Fee (₦)</label>
-              <input
-                type="number"
-                value={deliveryFee}
-                onChange={e => setDeliveryFee(e.target.value)}
-                className={inputClass}
-                min="0"
-              />
-              <p className="text-[10px] text-gray-600 mt-1">Applied to every order at checkout. Update the checkout page constant separately if you change this.</p>
-            </div>
 
             <div>
               <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">WhatsApp Support Number</label>
-              <input
-                type="text"
-                value={whatsappSupport}
+              <input type="text" value={whatsappSupport}
                 onChange={e => setWhatsappSupport(e.target.value)}
                 className={inputClass}
-                placeholder="e.g. 2348012345678 (no + or spaces)"
-              />
-              <p className="text-[10px] text-gray-600 mt-1">Used for customer support links throughout the app.</p>
+                placeholder="e.g. 2348012345678 (no + or spaces)" />
+              <p className="text-[10px] text-gray-600 mt-1">Used for customer support links. Include country code, no + sign.</p>
+            </div>
+
+            {/* Fix 13: Nationwide delivery toggle */}
+            <div className="flex items-center justify-between bg-gray-800 rounded-xl px-4 py-3">
+              <div>
+                <p className="text-sm font-black text-white">🌍 Nationwide Delivery</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">
+                  OFF = customers only see vendors in their selected city (recommended for now).<br/>
+                  ON = all vendors across all cities are visible to everyone.
+                </p>
+              </div>
+              <button
+                onClick={() => setNationwideDelivery(p => !p)}
+                className={'w-12 h-6 rounded-full transition-colors flex items-center px-1 shrink-0 ml-4 ' + (nationwideDelivery ? 'bg-orange-600' : 'bg-gray-700')}
+              >
+                <div className={'w-4 h-4 bg-white rounded-full transition-transform ' + (nationwideDelivery ? 'translate-x-6' : 'translate-x-0')} />
+              </button>
             </div>
 
             <div className="flex items-center justify-between bg-gray-800 rounded-xl px-4 py-3">
@@ -235,29 +279,12 @@ export default function AdminSettings() {
               </div>
               <button
                 onClick={() => setMaintenanceMode(p => !p)}
-                className={'w-12 h-6 rounded-full transition-colors flex items-center px-1 ' + (maintenanceMode ? 'bg-orange-600' : 'bg-gray-700')}
+                className={'w-12 h-6 rounded-full transition-colors flex items-center px-1 shrink-0 ml-4 ' + (maintenanceMode ? 'bg-orange-600' : 'bg-gray-700')}
               >
                 <div className={'w-4 h-4 bg-white rounded-full transition-transform ' + (maintenanceMode ? 'translate-x-6' : 'translate-x-0')} />
               </button>
             </div>
-          </div>
-        </section>
 
-        {/* Vendor Delivery Mode */}
-        <section className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-800">
-            <h2 className="font-black text-sm uppercase tracking-widest text-gray-400">Delivery Privacy Mode</h2>
-            <p className="text-xs text-gray-600 mt-1">Set per-vendor on the Vendors page. Two modes:</p>
-          </div>
-          <div className="p-5 space-y-3">
-            <div className="bg-gray-800 rounded-xl p-3">
-              <p className="text-xs font-black text-orange-400 mb-1">instadal_delivers (default)</p>
-              <p className="text-xs text-gray-400">Vendor sees order items + order code only. Customer address never exposed. Instadal handles delivery.</p>
-            </div>
-            <div className="bg-gray-800 rounded-xl p-3">
-              <p className="text-xs font-black text-blue-400 mb-1">vendor_delivers</p>
-              <p className="text-xs text-gray-400">Customer details are hidden until vendor marks the order Ready. Then full address is revealed for vendor-managed delivery.</p>
-            </div>
           </div>
         </section>
 
