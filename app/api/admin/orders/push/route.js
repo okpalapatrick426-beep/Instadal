@@ -1,10 +1,19 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
 
+// Fix C: was missing auth entirely
+async function checkAdmin() {
+  const cookieStore = await cookies();
+  return cookieStore.get('admin_session')?.value === 'authenticated';
+}
+
 export async function POST(req) {
+  // Fix C: protect push endpoint
+  if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   const { orderId } = await req.json();
 
-  // Get the order with its items
   const { data: order, error: orderError } = await supabase
     .from('orders')
     .select('*')
@@ -15,7 +24,14 @@ export async function POST(req) {
     return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   }
 
-  // Get all active vendors WITH delivery_mode
+  // Fix 5: Double-push guard — only pending orders can be pushed
+  if (order.status !== 'pending') {
+    return NextResponse.json(
+      { error: `Cannot push: order is already "${order.status}". Only pending orders can be pushed.` },
+      { status: 409 }
+    );
+  }
+
   const { data: vendors } = await supabase
     .from('vendors')
     .select('id, name, delivery_mode')
@@ -31,14 +47,12 @@ export async function POST(req) {
   // Group items by vendor_id
   const vendorMap = {};
   const items = order.items || [];
-
   items.forEach(item => {
     const vid = item.vendorId || vendors[0].id;
     if (!vendorMap[vid]) vendorMap[vid] = [];
     vendorMap[vid].push(item);
   });
 
-  // Create a slice per vendor — include delivery_mode in each slice
   const slices = Object.entries(vendorMap).map(([vendorId, vendorItems]) => ({
     order_id: orderId,
     vendor_id: vendorId,
@@ -48,21 +62,11 @@ export async function POST(req) {
     delivery_mode: vendorDeliveryMode[vendorId] || 'instadal_delivers',
   }));
 
-  const { error: sliceError } = await supabase
-    .from('order_slices')
-    .insert(slices);
+  const { error: sliceError } = await supabase.from('order_slices').insert(slices);
+  if (sliceError) return NextResponse.json({ error: sliceError.message }, { status: 500 });
 
-  if (sliceError) {
-    return NextResponse.json({ error: sliceError.message }, { status: 500 });
-  }
+  await supabase.from('orders').update({ status: 'processing' }).eq('id', orderId);
 
-  // Update order status to processing
-  await supabase
-    .from('orders')
-    .update({ status: 'processing' })
-    .eq('id', orderId);
-
-  // Create notifications for each vendor
   const notifInserts = Object.entries(vendorMap).map(([vendorId, vendorItems]) => ({
     vendor_id: vendorId,
     title: 'New Order Received',
