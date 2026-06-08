@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://instadal.vercel.app/sitemap.xml
