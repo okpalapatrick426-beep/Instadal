@@ -8,35 +8,48 @@ async function getVendorId() {
   return cookieStore.get('merchant_session')?.value || null;
 }
 
-// GET — return full vendor profile for settings form
+// GET — return vendor profile (city shown read-only, not editable)
 export async function GET() {
   const vendorId = await getVendorId();
   if (!vendorId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { data: vendor, error } = await supabase
     .from('vendors')
-    .select('id, name, email, phone, category, city, zone, prep_time_minutes, bank_name, account_number, account_name, description')
+    .select('id, name, email, phone, category, city, zone, prep_time_minutes, bank_name, account_number, account_name, description, payout_percentage')
     .eq('id', vendorId)
     .single();
 
+  // Fix M: include payout_percentage so vendor can see their cut (read-only)
   if (error || !vendor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   return NextResponse.json({ vendor });
 }
 
-// PUT — update store profile and/or bank details
+// PUT — update store profile
+// Fix I: city is intentionally NOT in the allowed update fields.
+// Only admin can change a vendor's city (via admin vendors page).
 export async function PUT(req) {
   const vendorId = await getVendorId();
   if (!vendorId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const body = await req.json();
-  const { name, phone, category, city, prep_time_minutes, bank_name, account_number, account_name, description, logo_url } = body;
+
+  // Explicitly list allowed fields — city is excluded on purpose
+  const { name, phone, category, prep_time_minutes, bank_name, account_number, account_name, description, logo_url } = body;
+
+  // Block city change attempt even if someone sends it directly
+  if (body.city !== undefined) {
+    return NextResponse.json(
+      { error: 'City can only be changed by an admin. Contact support if you need to update your location.' },
+      { status: 403 }
+    );
+  }
 
   const updates = {
     name,
     phone,
     category,
-    city,
+    // city is NOT here — Fix I
     prep_time_minutes: parseInt(prep_time_minutes) || 30,
     bank_name,
     account_number,
@@ -51,11 +64,11 @@ export async function PUT(req) {
     .eq('id', vendorId);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
   return NextResponse.json({ success: true });
 }
 
-// POST — change password (requires current password verification)
+// POST — change password
+// Fix L: min 8 chars + must contain at least one number
 export async function POST(req) {
   const vendorId = await getVendorId();
   if (!vendorId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -66,8 +79,12 @@ export async function POST(req) {
     return NextResponse.json({ error: 'Both current and new password are required' }, { status: 400 });
   }
 
-  if (newPassword.length < 6) {
-    return NextResponse.json({ error: 'New password must be at least 6 characters' }, { status: 400 });
+  // Fix L: stronger password rules
+  if (newPassword.length < 8) {
+    return NextResponse.json({ error: 'New password must be at least 8 characters' }, { status: 400 });
+  }
+  if (!/\d/.test(newPassword)) {
+    return NextResponse.json({ error: 'New password must contain at least one number' }, { status: 400 });
   }
 
   const { data: vendor } = await supabase
@@ -84,13 +101,11 @@ export async function POST(req) {
   }
 
   const newHash = await bcrypt.hash(newPassword, 10);
-
   const { error } = await supabase
     .from('vendors')
     .update({ password_hash: newHash })
     .eq('id', vendorId);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
   return NextResponse.json({ success: true });
 }
