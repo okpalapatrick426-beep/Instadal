@@ -7,41 +7,39 @@ async function checkAdmin() {
   return cookieStore.get('admin_session')?.value === 'authenticated';
 }
 
-// Fix B: GET was missing auth — now protected
 export async function GET() {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { data: orders, error } = await supabase
     .from('orders')
-    .select(`
-      *,
-      order_slices (
-        id, status, subtotal, seen_at, items, delivery_mode,
-        vendors ( id, name, phone )
-      )
-    `)
+    .select(`*, order_slices ( id, status, subtotal, seen_at, items, delivery_mode, vendors ( id, name, phone ) )`)
     .order('created_at', { ascending: false });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ orders });
 }
 
-// Fix H: Mark order as delivered (was impossible before — orders stuck at "ready" forever)
 export async function PATCH(req) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { orderId, status } = await req.json();
+  const { orderId, status, action } = await req.json();
 
-  const allowed = ['delivered', 'cancelled'];
-  if (!orderId || !allowed.includes(status)) {
-    return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  if (status && ['delivered', 'cancelled'].includes(status)) {
+    const updates = { status };
+    if (status === 'delivered') updates.delivered_at = new Date().toISOString();
+    const { error } = await supabase.from('orders').update(updates).eq('id', orderId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true });
   }
 
-  const { error } = await supabase
-    .from('orders')
-    .update({ status, ...(status === 'delivered' ? { delivered_at: new Date().toISOString() } : {}) })
-    .eq('id', orderId);
+  if (action === 'whatsapp_sent') {
+    const { error } = await supabase
+      .from('orders')
+      .update({ whatsapp_sent: true, pending_whatsapp_message: null })
+      .eq('id', orderId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true });
+  }
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
 }
