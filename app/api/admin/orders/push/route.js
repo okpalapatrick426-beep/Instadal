@@ -2,14 +2,13 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
 
-// Fix C: was missing auth entirely
+// Fix C: this endpoint had zero auth before
 async function checkAdmin() {
   const cookieStore = await cookies();
   return cookieStore.get('admin_session')?.value === 'authenticated';
 }
 
 export async function POST(req) {
-  // Fix C: protect push endpoint
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { orderId } = await req.json();
@@ -24,10 +23,10 @@ export async function POST(req) {
     return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   }
 
-  // Fix 5: Double-push guard — only pending orders can be pushed
+  // Fix 5: Double-push guard — only allow pushing pending orders
   if (order.status !== 'pending') {
     return NextResponse.json(
-      { error: `Cannot push: order is already "${order.status}". Only pending orders can be pushed.` },
+      { error: 'Order has already been pushed (status: ' + order.status + '). Cannot push again.' },
       { status: 409 }
     );
   }
@@ -44,9 +43,9 @@ export async function POST(req) {
   const vendorDeliveryMode = {};
   vendors.forEach(v => { vendorDeliveryMode[v.id] = v.delivery_mode || 'instadal_delivers'; });
 
-  // Group items by vendor_id
   const vendorMap = {};
   const items = order.items || [];
+
   items.forEach(item => {
     const vid = item.vendorId || vendors[0].id;
     if (!vendorMap[vid]) vendorMap[vid] = [];
@@ -70,7 +69,10 @@ export async function POST(req) {
   const notifInserts = Object.entries(vendorMap).map(([vendorId, vendorItems]) => ({
     vendor_id: vendorId,
     title: 'New Order Received',
-    message: vendorItems.length + ' item' + (vendorItems.length !== 1 ? 's' : '') + ' in order ' + (order.order_code || orderId.slice(0, 8)),
+    message:
+      vendorItems.length +
+      ' item' + (vendorItems.length !== 1 ? 's' : '') +
+      ' in order ' + (order.order_code || orderId.slice(0, 8)),
     is_read: false,
   }));
   await supabase.from('notifications').insert(notifInserts);
