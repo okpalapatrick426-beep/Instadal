@@ -11,14 +11,14 @@ export async function GET(req) {
   const [{ data: vendor }, { data: products }] = await Promise.all([
     supabase
       .from('vendors')
-      .select('id, name, category, city, zone, prep_time_minutes, logo_url, description')
+      .select('id, name, category, city, zone, prep_time_minutes, logo_url, description, delivery_mode, latitude, longitude') // Fix 29: include lat/lng
       .eq('id', id)
       .eq('is_active', true)
       .single(),
 
     supabase
       .from('products')
-      .select('id, name, description, customer_price, image_urls, category, is_available')
+      .select('id, name, description, customer_price, price, image_urls, category, is_available')
       .eq('vendor_id', id)
       .eq('status', 'approved')
       .eq('is_available', true)
@@ -27,5 +27,11 @@ export async function GET(req) {
 
   if (!vendor) return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
 
-  return NextResponse.json({ vendor, products: products || [] });
+  // Fix 7: fallback customer_price → price
+  const safeProducts = (products || []).map(p => ({
+    ...p,
+    customer_price: p.customer_price ?? p.price ?? 0,
+  }));
+
+  return NextResponse.json({ vendor, products: safeProducts });
 }
