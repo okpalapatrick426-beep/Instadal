@@ -22,12 +22,7 @@ export default function sitemap() {
       changeFrequency: 'daily',
       priority: 1,
     },
-    {
-      url: 'https://instadal.vercel.app/shops',
-      lastModified: new Date(),
-      changeFrequency: 'daily',
-      priority: 0.9,
-    },
+
     ...cityPages,
   ];
 }
