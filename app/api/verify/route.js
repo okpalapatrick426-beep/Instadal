@@ -1,25 +1,9 @@
 import { NextResponse } from 'next/server';
 
-export async function GET(req) {
-    const { searchParams } = new URL(req.url);
-    const reference = searchParams.get('reference');
-
-    if (!reference) {
-        return NextResponse.json({ error: 'No reference provided' }, { status: 400 });
-    }
-
-    try {
-        const response = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
-            method: 'GET',
-            headers: {
-                Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
-                'Content-Type': 'application/json',
-            },
-        });
-
-        const data = await response.json();
-        return NextResponse.json(data);
-    } catch (error) {
-        return NextResponse.json({ error: 'Verification failed' }, { status: 500 });
-    }
+// Fix 2: This endpoint was a public proxy to Paystack using our secret key.
+// Anyone could call /api/verify?reference=anything and use our API key.
+// Payment verification is now done server-side in /api/orders (POST) only.
+// This route is intentionally disabled.
+export async function GET() {
+  return NextResponse.json({ error: 'Not found' }, { status: 404 });
 }
