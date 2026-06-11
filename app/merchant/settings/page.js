@@ -2,64 +2,63 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
-const CLOUDINARY_CLOUD = 'dmv53apf6';
-const CLOUDINARY_PRESET = 'ml_default';
-
-const icons = {
-  back: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>,
-  check: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>,
-  lock: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
-  store: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
-  bank: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="11" rx="1"/><path d="M3 10l9-7 9 7"/><path d="M12 10v11"/><path d="M8 10v11M16 10v11"/></svg>,
-};
+const CLOUDINARY_CLOUD  = 'dmv53apf6';
+const CLOUDINARY_PRESET = 'instadal_products'; // Fix 9: use a restricted preset, not ml_default
 
 const CATEGORIES = ['Restaurants', 'Fast Food', 'Groceries', 'Beverages', 'Bakery', 'Pharmacy', 'Supermarket', 'General'];
-const CITIES = ['Port Harcourt', 'Awka', 'Lagos', 'Abuja', 'Enugu', 'Onitsha', 'Nnewi'];
+
+const icons = {
+  back:  <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>,
+  check: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>,
+  lock:  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
+  store: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
+  bank:  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="11" rx="1"/><path d="M3 10l9-7 9 7"/><path d="M12 10v11M8 10v11M16 10v11"/></svg>,
+};
 
 export default function MerchantSettings() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-
   const fileInputRef = useRef(null);
-  const [logoUrl, setLogoUrl] = useState('');
-  const [logoUploading, setLogoUploading] = useState(false);
-  const [logoMsg, setLogoMsg] = useState(null);
 
-  // Store profile state
+  const [logoUrl, setLogoUrl]           = useState('');
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoMsg, setLogoMsg]           = useState(null);
+  const [payoutPct, setPayoutPct]       = useState(null); // Fix M: show read-only
+
   const [profile, setProfile] = useState({
-    name: '', phone: '', category: 'Restaurants', city: 'Port Harcourt', prep_time_minutes: 30,
-    description: '',
+    name: '', phone: '', category: 'Restaurants',
+    // Fix 8: city is intentionally NOT here — it's shown read-only only
+    prep_time_minutes: 30, description: '',
     bank_name: '', account_number: '', account_name: '',
   });
+  const [cityReadOnly, setCityReadOnly] = useState(''); // Fix 8: display only
   const [savingProfile, setSavingProfile] = useState(false);
-  const [profileMsg, setProfileMsg] = useState(null); // { type: 'success'|'error', text }
+  const [profileMsg, setProfileMsg]     = useState(null);
 
-  // Password state
-  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [pwForm, setPwForm]   = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [savingPw, setSavingPw] = useState(false);
-  const [pwMsg, setPwMsg] = useState(null);
+  const [pwMsg, setPwMsg]     = useState(null);
 
   useEffect(() => {
     fetch('/api/merchant/settings')
-      .then(r => {
-        if (r.status === 401) { router.push('/merchant/login'); return null; }
-        return r.json();
-      })
+      .then(r => { if (r.status === 401) { router.push('/merchant/login'); return null; } return r.json(); })
       .then(d => {
         if (!d) return;
         const v = d.vendor;
         setProfile({
-          name: v.name || '',
-          phone: v.phone || '',
-          category: v.category || 'Restaurants',
-          city: v.city || 'Port Harcourt',
+          name:              v.name              || '',
+          phone:             v.phone             || '',
+          category:          v.category          || 'Restaurants',
+          // Fix 8: city NOT in profile state — never sent in PUT
           prep_time_minutes: v.prep_time_minutes || 30,
-          description: v.description || '',
-          bank_name: v.bank_name || '',
-          account_number: v.account_number || '',
-          account_name: v.account_name || '',
+          description:       v.description       || '',
+          bank_name:         v.bank_name         || '',
+          account_number:    v.account_number    || '',
+          account_name:      v.account_name      || '',
         });
+        setCityReadOnly(v.city || '');
         setLogoUrl(v.logo_url || '');
+        setPayoutPct(v.payout_percentage || null); // Fix M
         setLoading(false);
       });
   }, []);
@@ -74,11 +73,10 @@ export default function MerchantSettings() {
       fd.append('file', file);
       fd.append('upload_preset', CLOUDINARY_PRESET);
       fd.append('folder', 'instadal-logos');
-      const res = await fetch('https://api.cloudinary.com/v1_1/' + CLOUDINARY_CLOUD + '/image/upload', { method: 'POST', body: fd });
+      const res  = await fetch('https://api.cloudinary.com/v1_1/' + CLOUDINARY_CLOUD + '/image/upload', { method: 'POST', body: fd });
       const data = await res.json();
       if (data.secure_url) {
         setLogoUrl(data.secure_url);
-        // Save to vendor immediately
         await fetch('/api/merchant/settings', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -88,9 +86,7 @@ export default function MerchantSettings() {
       } else {
         setLogoMsg({ type: 'error', text: 'Upload failed. Try again.' });
       }
-    } catch {
-      setLogoMsg({ type: 'error', text: 'Upload failed. Check your internet.' });
-    }
+    } catch { setLogoMsg({ type: 'error', text: 'Upload failed.' }); }
     setLogoUploading(false);
     e.target.value = '';
   };
@@ -98,269 +94,144 @@ export default function MerchantSettings() {
   const saveProfile = async () => {
     setProfileMsg(null);
     setSavingProfile(true);
-
-    const res = await fetch('/api/merchant/settings', {
+    // Fix 8: profile object does NOT contain city — no 403
+    const res  = await fetch('/api/merchant/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(profile),
     });
-
     const data = await res.json();
     setSavingProfile(false);
-
-    if (res.ok) {
-      setProfileMsg({ type: 'success', text: 'Profile saved successfully.' });
-    } else {
-      setProfileMsg({ type: 'error', text: data.error || 'Failed to save profile.' });
-    }
+    if (res.ok) setProfileMsg({ type: 'success', text: 'Profile saved.' });
+    else setProfileMsg({ type: 'error', text: data.error || 'Failed to save.' });
+    setTimeout(() => setProfileMsg(null), 3000);
   };
 
   const changePassword = async () => {
     setPwMsg(null);
-
-    if (pwForm.newPassword !== pwForm.confirmPassword) {
-      setPwMsg({ type: 'error', text: 'New passwords do not match.' });
-      return;
-    }
-    if (pwForm.newPassword.length < 6) {
-      setPwMsg({ type: 'error', text: 'Password must be at least 6 characters.' });
-      return;
-    }
-
+    if (pwForm.newPassword !== pwForm.confirmPassword) { setPwMsg({ type: 'error', text: 'Passwords do not match' }); return; }
+    if (pwForm.newPassword.length < 8) { setPwMsg({ type: 'error', text: 'Password must be at least 8 characters' }); return; }
+    if (!/\d/.test(pwForm.newPassword)) { setPwMsg({ type: 'error', text: 'Password must contain at least one number' }); return; }
     setSavingPw(true);
-
-    const res = await fetch('/api/merchant/settings', {
+    const res  = await fetch('/api/merchant/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ currentPassword: pwForm.currentPassword, newPassword: pwForm.newPassword }),
     });
-
     const data = await res.json();
     setSavingPw(false);
-
-    if (res.ok) {
-      setPwMsg({ type: 'success', text: 'Password changed successfully.' });
-      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    } else {
-      setPwMsg({ type: 'error', text: data.error || 'Failed to change password.' });
-    }
+    if (res.ok) { setPwMsg({ type: 'success', text: 'Password changed.' }); setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' }); }
+    else setPwMsg({ type: 'error', text: data.error || 'Failed.' });
+    setTimeout(() => setPwMsg(null), 3000);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
-        <p className="text-gray-600 text-sm">Loading...</p>
-      </div>
-    );
-  }
-
   const inputClass = "w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500 transition-colors";
+  const labelClass = "block text-xs font-black text-gray-400 mb-1.5 uppercase tracking-widest";
+  const msgClass   = (t) => 'rounded-xl px-4 py-2.5 text-xs font-bold ' + (t === 'success' ? 'bg-green-900/30 text-green-400' : 'bg-red-900/30 text-red-400');
+
+  if (loading) return <div className="min-h-screen bg-gray-950 flex items-center justify-center"><div className="w-8 h-8 border-2 border-orange-600 border-t-transparent rounded-full animate-spin"/></div>;
 
   return (
     <div className="min-h-screen bg-gray-950 text-white">
       <header className="border-b border-gray-800 px-6 py-4 flex items-center gap-3 sticky top-0 bg-gray-950 z-10">
-        <button onClick={() => router.push('/merchant/dashboard')} className="text-gray-400 hover:text-white transition-colors">{icons.back}</button>
+        <button onClick={() => router.push('/merchant/dashboard')} className="text-gray-400 hover:text-white">{icons.back}</button>
         <img src="/logo.jpeg" alt="Instadal" className="h-7 w-auto object-contain" />
         <span className="text-xs font-black tracking-widest text-gray-500 uppercase">Settings</span>
       </header>
 
-      <main className="max-w-2xl mx-auto px-4 py-6 space-y-6">
-        <div>
-          <h1 className="text-xl font-black">Store Settings</h1>
-          <p className="text-gray-500 text-xs mt-0.5">Update your store info and bank details</p>
-        </div>
+      <main className="max-w-lg mx-auto px-4 py-6 space-y-6">
 
-        {/* Store Profile */}
-        <section className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-800 flex items-center gap-2">
-            <span className="text-orange-500">{icons.store}</span>
-            <h2 className="font-black text-sm uppercase tracking-widest text-gray-400">Store Profile</h2>
-          </div>
-          <div className="p-5 space-y-4">
-            {/* Logo upload */}
-            <div>
-              <label className="block text-xs font-black text-gray-500 mb-2 uppercase tracking-widest">Store Logo / Cover Photo</label>
-              <div className="flex items-center gap-4">
-                <div className="w-20 h-20 rounded-2xl bg-gray-800 border border-gray-700 overflow-hidden shrink-0 flex items-center justify-center">
-                  {logoUrl
-                    ? <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
-                    : <svg width="28" height="28" fill="none" stroke="#4b5563" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>}
-                </div>
-                <div className="flex-1">
-                  <input ref={fileInputRef} type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={logoUploading}
-                    className="w-full bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white font-black text-xs py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors"
-                  >
-                    {logoUploading ? (
-                      <><svg className="animate-spin" width="14" height="14" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg> Uploading...</>
-                    ) : (
-                      <>{icons.store} Upload Logo</>
-                    )}
-                  </button>
-                  {logoMsg && <p className={'text-[10px] font-bold mt-1 ' + (logoMsg.type === 'success' ? 'text-green-400' : 'text-red-400')}>{logoMsg.text}</p>}
-                  {!logoMsg && <p className="text-[10px] text-gray-600 mt-1">Shows as your store banner on the customer app</p>}
-                </div>
-              </div>
+        {/* Logo */}
+        <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-4">
+          <h2 className="font-black text-xs uppercase tracking-widest text-gray-400">Store Logo</h2>
+          <div className="flex items-center gap-4">
+            <div className="w-20 h-20 rounded-2xl bg-gray-800 overflow-hidden shrink-0 flex items-center justify-center text-gray-600">
+              {logoUrl ? <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" /> : <svg width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>}
             </div>
-
-            <div>
-              <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Store Name</label>
-              <input
-                type="text"
-                value={profile.name}
-                onChange={e => setProfile({ ...profile, name: e.target.value })}
-                className={inputClass}
-              />
+            <div className="flex-1 space-y-2">
+              <input type="file" ref={fileInputRef} accept="image/*" className="hidden" onChange={handleLogoUpload} />
+              <button onClick={() => fileInputRef.current?.click()} disabled={logoUploading}
+                className="w-full bg-gray-800 hover:bg-gray-700 text-white text-xs font-black py-2.5 rounded-xl transition-colors disabled:opacity-50">
+                {logoUploading ? 'Uploading...' : 'Upload Logo'}
+              </button>
+              {logoMsg && <p className={msgClass(logoMsg.type)}>{logoMsg.text}</p>}
             </div>
-
-            <div>
-              <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Phone Number</label>
-              <input
-                type="tel"
-                value={profile.phone}
-                onChange={e => setProfile({ ...profile, phone: e.target.value })}
-                className={inputClass}
-                placeholder="+234..."
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Store Description</label>
-              <textarea
-                value={profile.description}
-                onChange={e => setProfile({ ...profile, description: e.target.value })}
-                className={inputClass + ' resize-none'}
-                rows={3}
-                maxLength={300}
-                placeholder="Brief description of your store, specialties, or what makes you unique..."
-              />
-              <p className="text-[10px] text-gray-600 mt-1">{(profile.description || '').length}/300 chars · Shown on your store page</p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Category</label>
-                <select
-                  value={profile.category}
-                  onChange={e => setProfile({ ...profile, category: e.target.value })}
-                  className={inputClass}
-                >
-                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">City</label>
-                <select
-                  value={profile.city}
-                  onChange={e => setProfile({ ...profile, city: e.target.value })}
-                  className={inputClass}
-                >
-                  {CITIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Prep Time (minutes)</label>
-              <input
-                type="number"
-                value={profile.prep_time_minutes}
-                onChange={e => setProfile({ ...profile, prep_time_minutes: e.target.value })}
-                className={inputClass}
-                min="5"
-                max="120"
-              />
-            </div>
-
-            <div className="border-t border-gray-800 pt-4">
-              <p className="text-xs font-black text-gray-500 uppercase tracking-widest mb-3">Bank Details</p>
-
-              <div className="space-y-3">
-                <input
-                  type="text"
-                  placeholder="Bank name (e.g. GTBank)"
-                  value={profile.bank_name}
-                  onChange={e => setProfile({ ...profile, bank_name: e.target.value })}
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  placeholder="Account number"
-                  value={profile.account_number}
-                  onChange={e => setProfile({ ...profile, account_number: e.target.value })}
-                  className={inputClass}
-                />
-                <input
-                  type="text"
-                  placeholder="Account name"
-                  value={profile.account_name}
-                  onChange={e => setProfile({ ...profile, account_name: e.target.value })}
-                  className={inputClass}
-                />
-              </div>
-            </div>
-
-            {profileMsg && (
-              <p className={'text-xs font-bold ' + (profileMsg.type === 'success' ? 'text-green-400' : 'text-red-400')}>
-                {profileMsg.text}
-              </p>
-            )}
-
-            <button
-              onClick={saveProfile}
-              disabled={savingProfile}
-              className="w-full bg-orange-600 hover:bg-orange-500 text-white font-black text-sm py-3 rounded-xl flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
-            >
-              {savingProfile ? 'Saving...' : (<>{icons.check} Save Profile</>)}
-            </button>
           </div>
         </section>
 
+        {/* Store Profile */}
+        <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-4">
+          <h2 className="font-black text-xs uppercase tracking-widest text-gray-400 flex items-center gap-2">{icons.store} Store Profile</h2>
+          {profileMsg && <p className={msgClass(profileMsg.type)}>{profileMsg.text}</p>}
+
+          <div><label className={labelClass}>Store Name</label><input type="text" value={profile.name} onChange={e => setProfile({...profile, name: e.target.value})} className={inputClass} /></div>
+          <div><label className={labelClass}>Phone</label><input type="tel" value={profile.phone} onChange={e => setProfile({...profile, phone: e.target.value})} className={inputClass} /></div>
+          <div><label className={labelClass}>Category</label>
+            <select value={profile.category} onChange={e => setProfile({...profile, category: e.target.value})} className={inputClass + ' cursor-pointer'}>
+              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+
+          {/* Fix 8: City shown read-only — cannot be changed by vendor */}
+          <div>
+            <label className={labelClass}>City <span className="normal-case text-gray-600 font-normal">(set by admin)</span></label>
+            <div className="w-full bg-gray-800/50 border border-gray-700 rounded-xl px-4 py-3 text-sm text-gray-400 flex items-center gap-2">
+              {icons.lock} <span>{cityReadOnly || 'Not set'}</span>
+            </div>
+            <p className="text-[10px] text-gray-600 mt-1">To change your city, contact Instadal support.</p>
+          </div>
+
+          <div><label className={labelClass}>Prep Time (minutes)</label>
+            <input type="number" min="5" max="120" value={profile.prep_time_minutes} onChange={e => setProfile({...profile, prep_time_minutes: Number(e.target.value)})} className={inputClass} />
+          </div>
+          <div><label className={labelClass}>Store Description</label>
+            <textarea rows={3} value={profile.description} onChange={e => setProfile({...profile, description: e.target.value})} className={inputClass + ' resize-none'} placeholder="Tell customers about your store..." />
+          </div>
+
+          {/* Fix M: show payout percentage read-only */}
+          {payoutPct !== null && (
+            <div className="bg-gray-800/50 border border-gray-700 rounded-xl px-4 py-3 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-black text-gray-400 uppercase tracking-widest">Your Payout Rate</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">Percentage of each order you receive</p>
+              </div>
+              <span className="text-xl font-black text-orange-400">{payoutPct}%</span>
+            </div>
+          )}
+
+          <button onClick={saveProfile} disabled={savingProfile}
+            className="w-full bg-orange-600 hover:bg-orange-500 text-white font-black text-sm py-3 rounded-xl disabled:opacity-50 flex items-center justify-center gap-2 transition-colors">
+            {savingProfile ? 'Saving...' : <>{icons.check} Save Profile</>}
+          </button>
+        </section>
+
+        {/* Bank Details */}
+        <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-4">
+          <h2 className="font-black text-xs uppercase tracking-widest text-gray-400 flex items-center gap-2">{icons.bank} Bank Details</h2>
+          <div><label className={labelClass}>Bank Name</label><input type="text" value={profile.bank_name} onChange={e => setProfile({...profile, bank_name: e.target.value})} className={inputClass} placeholder="e.g. GTBank" /></div>
+          <div><label className={labelClass}>Account Number</label><input type="text" value={profile.account_number} onChange={e => setProfile({...profile, account_number: e.target.value})} className={inputClass} placeholder="10-digit account number" /></div>
+          <div><label className={labelClass}>Account Name</label><input type="text" value={profile.account_name} onChange={e => setProfile({...profile, account_name: e.target.value})} className={inputClass} /></div>
+          <button onClick={saveProfile} disabled={savingProfile}
+            className="w-full bg-orange-600 hover:bg-orange-500 text-white font-black text-sm py-3 rounded-xl disabled:opacity-50 flex items-center justify-center gap-2 transition-colors">
+            {savingProfile ? 'Saving...' : <>{icons.check} Save Bank Details</>}
+          </button>
+        </section>
+
         {/* Change Password */}
-        <section className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-800 flex items-center gap-2">
-            <span className="text-orange-500">{icons.lock}</span>
-            <h2 className="font-black text-sm uppercase tracking-widest text-gray-400">Change Password</h2>
+        <section className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-4">
+          <h2 className="font-black text-xs uppercase tracking-widest text-gray-400 flex items-center gap-2">{icons.lock} Change Password</h2>
+          {pwMsg && <p className={msgClass(pwMsg.type)}>{pwMsg.text}</p>}
+          <div><label className={labelClass}>Current Password</label><input type="password" value={pwForm.currentPassword} onChange={e => setPwForm({...pwForm, currentPassword: e.target.value})} className={inputClass} /></div>
+          <div>
+            <label className={labelClass}>New Password</label>
+            <input type="password" value={pwForm.newPassword} onChange={e => setPwForm({...pwForm, newPassword: e.target.value})} className={inputClass} />
+            <p className="text-[10px] text-gray-600 mt-1">Min 8 characters, must include at least one number</p>
           </div>
-          <div className="p-5 space-y-4">
-            <input
-              type="password"
-              placeholder="Current password"
-              value={pwForm.currentPassword}
-              onChange={e => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-              className={inputClass}
-            />
-            <input
-              type="password"
-              placeholder="New password (min 6 characters)"
-              value={pwForm.newPassword}
-              onChange={e => setPwForm({ ...pwForm, newPassword: e.target.value })}
-              className={inputClass}
-            />
-            <input
-              type="password"
-              placeholder="Confirm new password"
-              value={pwForm.confirmPassword}
-              onChange={e => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
-              className={inputClass}
-            />
-
-            {pwMsg && (
-              <p className={'text-xs font-bold ' + (pwMsg.type === 'success' ? 'text-green-400' : 'text-red-400')}>
-                {pwMsg.text}
-              </p>
-            )}
-
-            <button
-              onClick={changePassword}
-              disabled={savingPw || !pwForm.currentPassword || !pwForm.newPassword || !pwForm.confirmPassword}
-              className="w-full bg-gray-700 hover:bg-gray-600 text-white font-black text-sm py-3 rounded-xl flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
-            >
-              {savingPw ? 'Changing...' : (<>{icons.lock} Change Password</>)}
-            </button>
-          </div>
+          <div><label className={labelClass}>Confirm New Password</label><input type="password" value={pwForm.confirmPassword} onChange={e => setPwForm({...pwForm, confirmPassword: e.target.value})} className={inputClass} /></div>
+          <button onClick={changePassword} disabled={savingPw}
+            className="w-full bg-gray-700 hover:bg-gray-600 text-white font-black text-sm py-3 rounded-xl disabled:opacity-50 flex items-center justify-center gap-2 transition-colors">
+            {savingPw ? 'Changing...' : <>{icons.lock} Change Password</>}
+          </button>
         </section>
 
         <div className="pb-8" />
