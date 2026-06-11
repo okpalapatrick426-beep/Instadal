@@ -9,7 +9,6 @@ const icons = {
   logout:   <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>,
   bell:     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>,
   arrow:    <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>,
-  pulse:    <svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#22c55e"/></svg>,
 };
 
 export default function MerchantDashboard() {
@@ -29,7 +28,7 @@ export default function MerchantDashboard() {
       .catch(() => {});
   }, []);
 
-  const fetchData = useCallback((isBackground) => {
+  const fetchData = useCallback((isBackground = false) => {
     if (!isBackground) setLoading(true);
     fetch('/api/merchant/me')
       .then(r => {
@@ -44,6 +43,7 @@ export default function MerchantDashboard() {
           const currNew = d.stats ? (d.stats.newOrders || 0) : 0;
           if (prev !== null && currNew > prevNew) {
             setHasNewAlert(true);
+            // Browser notification if tab is in background
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
               new Notification('New order on Instadal!', { body: 'You have a new order waiting.', icon: '/logo.jpeg' });
             }
@@ -59,9 +59,10 @@ export default function MerchantDashboard() {
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
 
+  // Fix 12: was 30 seconds — now 1 second
   useEffect(() => {
-    const interval = setInterval(() => fetchData(true), 30000);
-    return () => clearInterval(interval);
+    const t = setInterval(() => fetchData(true), 1000);
+    return () => clearInterval(t);
   }, [fetchData]);
 
   useEffect(() => {
@@ -70,10 +71,10 @@ export default function MerchantDashboard() {
     }
   }, []);
 
-  const newOrders     = stats ? (stats.newOrders || 0) : 0;
-  const weekOrders    = stats ? (stats.weekOrders || 0) : 0;
-  const liveProducts  = stats ? (stats.liveProducts || 0) : 0;
-  const pendingProds  = stats ? (stats.pendingProducts || 0) : 0;
+  const newOrders    = stats?.newOrders    || 0;
+  const weekOrders   = stats?.weekOrders   || 0;
+  const liveProducts = stats?.liveProducts || 0;
+  const pendingProds = stats?.pendingProducts || 0;
 
   const statCards = [
     { label: 'New Orders',     value: newOrders,    color: 'text-orange-400', border: 'hover:border-orange-600/60', path: '/merchant/orders',   hot: newOrders > 0 },
@@ -97,18 +98,14 @@ export default function MerchantDashboard() {
     );
   }
 
-  const vendorName     = vendor ? vendor.name : '';
-  const vendorCategory = vendor ? vendor.category : '';
-  const vendorCity     = vendor ? vendor.city : '';
-
   return (
     <div className="min-h-screen bg-gray-950 text-white">
       <header className="border-b border-gray-800 px-5 py-4 flex items-center justify-between sticky top-0 bg-gray-950 z-20">
         <div className="flex items-center gap-3">
           <img src="/logo.jpeg" alt="Instadal" className="h-7 w-auto object-contain" />
           <div className="flex items-center gap-1.5">
-            <span className="animate-pulse">{icons.pulse}</span>
-            <span className="text-xs font-black tracking-widest text-gray-500 uppercase">Live</span>
+            <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse inline-block" />
+            <span className="text-xs font-black tracking-widest text-gray-500 uppercase">Live · 1s</span>
           </div>
         </div>
         <div className="flex items-center gap-3">
@@ -117,12 +114,8 @@ export default function MerchantDashboard() {
             className="relative text-gray-400 hover:text-white transition-colors"
           >
             {icons.bell}
-            {hasNewAlert && (
-              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-orange-500 rounded-full animate-ping" />
-            )}
-            {hasNewAlert && (
-              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-orange-500 rounded-full" />
-            )}
+            {hasNewAlert && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-orange-500 rounded-full animate-ping" />}
+            {hasNewAlert && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-orange-500 rounded-full" />}
           </button>
           <button
             onClick={async () => { await fetch('/api/merchant/logout', { method: 'POST' }); router.push('/merchant/login'); }}
@@ -139,17 +132,30 @@ export default function MerchantDashboard() {
           <div className="max-w-2xl mx-auto px-4 py-4">
             <div className="flex items-center justify-between mb-3">
               <p className="text-xs font-black text-gray-400 uppercase tracking-widest">Notifications</p>
-              {notifications.some(n => !n.is_read) && (
-                <button
-                  onClick={async () => {
-                    await fetch('/api/merchant/notifications', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markAllRead: true }) });
-                    fetchNotifications();
-                  }}
-                  className="text-[10px] font-black text-orange-400 hover:text-orange-300 transition-colors uppercase tracking-widest"
-                >
-                  Mark all read
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                {notifications.some(n => !n.is_read) && (
+                  <button
+                    onClick={async () => {
+                      await fetch('/api/merchant/notifications', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markAllRead: true }) });
+                      fetchNotifications();
+                    }}
+                    className="text-[10px] font-black text-orange-400 uppercase tracking-widest"
+                  >
+                    Mark all read
+                  </button>
+                )}
+                {notifications.length > 0 && (
+                  <button
+                    onClick={async () => {
+                      await fetch('/api/merchant/notifications', { method: 'DELETE' });
+                      fetchNotifications();
+                    }}
+                    className="text-[10px] font-black text-red-500 uppercase tracking-widest"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
             </div>
             {notifications.length === 0 ? (
               <p className="text-gray-600 text-xs text-center py-4">No notifications yet</p>
@@ -175,22 +181,20 @@ export default function MerchantDashboard() {
         <div className="flex items-start justify-between">
           <div>
             <p className="text-gray-500 text-xs uppercase tracking-widest font-black mb-1">Welcome back</p>
-            <h1 className="text-2xl font-black tracking-tight">{vendorName}</h1>
-            <p className="text-gray-500 text-xs mt-1">{vendorCategory} · {vendorCity}</p>
+            <h1 className="text-2xl font-black tracking-tight">{vendor?.name || ''}</h1>
+            <p className="text-gray-500 text-xs mt-1">{vendor?.category || ''} · {vendor?.city || ''}</p>
           </div>
           {lastRefresh && (
             <div className="text-right">
-              <p className="text-[10px] text-gray-600 font-bold">Last updated</p>
+              <p className="text-[10px] text-gray-600 font-bold">Updated</p>
               <p className="text-[10px] text-gray-500">{lastRefresh.toLocaleTimeString()}</p>
             </div>
           )}
         </div>
 
         {newOrders > 0 && (
-          <button
-            onClick={() => router.push('/merchant/orders')}
-            className="w-full bg-orange-600 hover:bg-orange-500 transition-colors rounded-2xl px-5 py-4 flex items-center justify-between"
-          >
+          <button onClick={() => router.push('/merchant/orders')}
+            className="w-full bg-orange-600 hover:bg-orange-500 transition-colors rounded-2xl px-5 py-4 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <svg width="22" height="22" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
               <div className="text-left">
@@ -204,11 +208,8 @@ export default function MerchantDashboard() {
 
         <div className="grid grid-cols-2 gap-3">
           {statCards.map(s => (
-            <button
-              key={s.label}
-              onClick={() => router.push(s.path)}
-              className={'bg-gray-900 border border-gray-800 rounded-2xl p-4 text-left transition-all ' + s.border + (s.hot ? ' border-orange-600/40 bg-orange-950/20' : '')}
-            >
+            <button key={s.label} onClick={() => router.push(s.path)}
+              className={'bg-gray-900 border border-gray-800 rounded-2xl p-4 text-left transition-all ' + s.border + (s.hot ? ' border-orange-600/40 bg-orange-950/20' : '')}>
               <p className="text-gray-500 text-xs font-bold mb-1">{s.label}</p>
               <p className={'text-2xl font-black ' + s.color}>{s.value}</p>
               {s.hot && <p className="text-orange-500 text-[10px] font-black mt-0.5 uppercase tracking-widest">Needs attention</p>}
@@ -218,11 +219,8 @@ export default function MerchantDashboard() {
 
         <div className="space-y-2">
           {navItems.map(item => (
-            <button
-              key={item.label}
-              onClick={() => router.push(item.path)}
-              className="group w-full bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-2xl p-5 text-left transition-all flex items-center gap-4"
-            >
+            <button key={item.label} onClick={() => router.push(item.path)}
+              className="group w-full bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-2xl p-5 text-left transition-all flex items-center gap-4">
               <div className={'text-gray-500 shrink-0 transition-colors ' + item.accent}>{item.icon}</div>
               <div>
                 <p className="font-black text-sm text-white">{item.label}</p>
@@ -232,8 +230,6 @@ export default function MerchantDashboard() {
             </button>
           ))}
         </div>
-
-        <p className="text-center text-[10px] text-gray-700 font-bold">Auto-refreshes every 30 seconds</p>
       </main>
     </div>
   );
