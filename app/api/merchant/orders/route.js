@@ -20,18 +20,14 @@ export async function GET() {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Mark all 'sent' slices as 'seen' (set seen_at)
-  const unseenIds = (slices || [])
-    .filter(s => s.status === 'sent')
-    .map(s => s.id);
-
+  // Mark all 'sent' slices as 'seen'
+  const unseenIds = (slices || []).filter(s => s.status === 'sent').map(s => s.id);
   if (unseenIds.length > 0) {
     await supabase
       .from('order_slices')
       .update({ status: 'seen', seen_at: new Date().toISOString() })
       .in('id', unseenIds);
 
-    // Reflect the update in the returned data
     slices.forEach(s => {
       if (unseenIds.includes(s.id)) {
         s.status = 'seen';
@@ -43,7 +39,7 @@ export async function GET() {
   return NextResponse.json({ slices: slices || [] });
 }
 
-// PATCH — update a slice status (confirm / ready / issue)
+// PATCH — vendor actions: confirm / ready / issue
 export async function PATCH(req) {
   const vendorId = await getVendorId();
   if (!vendorId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -52,8 +48,8 @@ export async function PATCH(req) {
 
   const statusMap = {
     confirm: 'confirmed',
-    ready: 'ready',
-    issue: 'issue',
+    ready:   'ready',      // "Ready for Pickup" — tells admin to come collect
+    issue:   'issue',
   };
 
   const newStatus = statusMap[action];
@@ -72,7 +68,7 @@ export async function PATCH(req) {
 
   const updates = { status: newStatus };
   if (action === 'confirm') updates.confirmed_at = new Date().toISOString();
-  if (action === 'ready') updates.ready_at = new Date().toISOString();
+  if (action === 'ready')   updates.ready_at     = new Date().toISOString();
   if (action === 'issue' && note) updates.issue_note = note;
 
   const { error } = await supabase
@@ -82,7 +78,22 @@ export async function PATCH(req) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // If all slices for this order are 'ready', update order status to 'ready'
+  // When vendor confirms → if ALL slices confirmed, set order to 'confirmed'
+  if (action === 'confirm') {
+    const { data: allSlices } = await supabase
+      .from('order_slices')
+      .select('status')
+      .eq('order_id', slice.order_id);
+
+    const allConfirmed = allSlices && allSlices.every(s =>
+      s.status === 'confirmed' || s.status === 'ready'
+    );
+    if (allConfirmed) {
+      await supabase.from('orders').update({ status: 'confirmed' }).eq('id', slice.order_id);
+    }
+  }
+
+  // When vendor marks ready → if ALL slices ready, set order to 'ready' (admin pickup signal)
   if (action === 'ready') {
     const { data: allSlices } = await supabase
       .from('order_slices')
@@ -91,10 +102,7 @@ export async function PATCH(req) {
 
     const allReady = allSlices && allSlices.every(s => s.status === 'ready');
     if (allReady) {
-      await supabase
-        .from('orders')
-        .update({ status: 'ready' })
-        .eq('id', slice.order_id);
+      await supabase.from('orders').update({ status: 'ready' }).eq('id', slice.order_id);
     }
   }
 
