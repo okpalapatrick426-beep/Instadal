@@ -24,9 +24,12 @@ export async function PATCH(req) {
 
   const { orderId, status, action } = await req.json();
 
-  if (status && ['delivered', 'cancelled'].includes(status)) {
+  // Status transitions admin can trigger
+  const allowedStatuses = ['out_for_delivery', 'delivered', 'cancelled'];
+  if (status && allowedStatuses.includes(status)) {
     const updates = { status };
     if (status === 'delivered') updates.delivered_at = new Date().toISOString();
+    if (status === 'out_for_delivery') updates.picked_up_at = new Date().toISOString();
     const { error } = await supabase.from('orders').update(updates).eq('id', orderId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });
