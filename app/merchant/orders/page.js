@@ -165,7 +165,7 @@ export default function MerchantOrders() {
                       {slice.status === 'confirmed' && (
                         <button onClick={() => doAction(slice.id, 'ready')} disabled={!!actioning}
                           className="w-full bg-green-700 hover:bg-green-600 text-white font-black text-xs py-2.5 rounded-xl disabled:opacity-50 flex items-center justify-center gap-1">
-                          {icons.check} Mark Ready
+                          {icons.check} Ready for Pickup
                         </button>
                       )}
 
