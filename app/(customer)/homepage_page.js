@@ -25,7 +25,7 @@ export default function Home() {
   const [locationModal, setLocationModal]   = useState(false);
   const [currentSlide, setCurrentSlide]     = useState(0);
   const [glowing, setGlowing]               = useState({});
-  const [showSplash, setShowSplash]         = useState(false);
+  const [showSplash, setShowSplash]         = useState(true);
   const [fadeSplash, setFadeSplash]         = useState(false);
   const [cityReady, setCityReady]           = useState(false);
 
@@ -40,14 +40,15 @@ export default function Home() {
     setCityReady(true);
   }, []);
 
-  // Splash — only on very first visit per session
+  // Splash — show on very first visit per session; hide immediately if already shown
   useEffect(() => {
     const shown = sessionStorage.getItem('instadal_splash_shown');
     if (!shown) {
       sessionStorage.setItem('instadal_splash_shown', '1');
-      setShowSplash(true);
       setTimeout(() => setFadeSplash(true), 2600);
       setTimeout(() => setShowSplash(false), 3200);
+    } else {
+      setShowSplash(false);
     }
   }, []);
 
