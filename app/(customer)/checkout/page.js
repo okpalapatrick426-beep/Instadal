@@ -35,8 +35,8 @@ function calcDeliveryFee(distanceKm, baseFeeMono, baseKm, perKm) {
 }
 
 // Default vendor coords (Port Harcourt centre) — used if vendor has no lat/lng yet
-const PH_LAT = 4.8156;
-const PH_LNG = 7.0498;
+const AWKA_LAT = 6.2104;
+const AWKA_LNG = 7.0699;
 
 export default function CheckoutPage() {
   const router   = useRouter();
@@ -53,6 +53,8 @@ export default function CheckoutPage() {
   // Fix 6: GPS + delivery fee state
   const [customerCoords, setCustomerCoords] = useState(null);    // { lat, lng }
   const [gpsStatus, setGpsStatus]           = useState('idle');  // idle | requesting | got | failed
+  const [gpsAddress, setGpsAddress]         = useState(null);   // reverse-geocoded address string
+  const [addressMode, setAddressMode]       = useState('manual'); // 'gps' | 'manual'
   const [deliveryFee, setDeliveryFee]       = useState(700);
   const [distanceKm, setDistanceKm]         = useState(null);
   const [feeSettings, setFeeSettings]       = useState({ base: '700', baseKm: '3', perKm: '100' });
@@ -96,8 +98,29 @@ export default function CheckoutPage() {
     setGpsStatus('requesting');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setCustomerCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        const { latitude, longitude } = pos.coords;
+        setCustomerCoords({ lat: latitude, lng: longitude });
         setGpsStatus('got');
+        // Reverse geocode using OpenStreetMap Nominatim (free, no API key)
+        fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`)
+          .then(r => r.json())
+          .then(d => {
+            const a = d.address || {};
+            // Build a human-readable Nigerian address
+            const parts = [
+              a.road || a.pedestrian || a.footway || '',
+              a.suburb || a.neighbourhood || a.village || '',
+              a.city || a.town || a.county || '',
+              a.state || '',
+            ].filter(Boolean);
+            const readable = parts.join(', ');
+            if (readable) {
+              setGpsAddress(readable);
+              setAddressMode('gps');
+              setForm(f => ({ ...f, address: readable }));
+            }
+          })
+          .catch(() => {}); // silently fail — user can still type manually
       },
       () => setGpsStatus('failed'),
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
@@ -108,8 +131,8 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (customerCoords) {
       // Use vendor's actual lat/lng from cart if available, else PH centre
-      const vendorLat = cart[0]?.vendorLat || PH_LAT;
-      const vendorLng = cart[0]?.vendorLng || PH_LNG;
+      const vendorLat = cart[0]?.vendorLat || AWKA_LAT;
+      const vendorLng = cart[0]?.vendorLng || AWKA_LNG;
       const d = haversineKm(customerCoords.lat, customerCoords.lng, vendorLat, vendorLng);
       setDistanceKm(d);
       setDeliveryFee(calcDeliveryFee(d, feeSettings.base, feeSettings.baseKm, feeSettings.perKm));
@@ -309,10 +332,50 @@ export default function CheckoutPage() {
                   onChange={e => setForm({ ...form, phone: e.target.value })} className={inputClass('phone')} />
                 {formErrors.phone && <p className="text-[10px] text-red-500 font-bold mt-1 pl-1">{formErrors.phone}</p>}
               </div>
-              <div>
-                <textarea placeholder="Delivery address (street, area, nearest landmark)"
-                  value={form.address} onChange={e => setForm({ ...form, address: e.target.value })}
-                  rows={2} className={inputClass('address') + ' resize-none'} />
+              <div className="space-y-2">
+                {/* GPS suggestion bar */}
+                {gpsStatus === 'got' && gpsAddress && (
+                  <div className={`rounded-xl border p-3 flex items-start gap-3 cursor-pointer transition-colors ${addressMode === 'gps' ? 'border-orange-400 bg-orange-50' : 'border-gray-100 bg-gray-50'}`}
+                    onClick={() => { setAddressMode('gps'); setForm(f => ({ ...f, address: gpsAddress })); }}>
+                    <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${addressMode === 'gps' ? 'border-orange-500' : 'border-gray-300'}`}>
+                      {addressMode === 'gps' && <div className="w-2 h-2 rounded-full bg-orange-500" />}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-black text-orange-600 uppercase tracking-wider mb-0.5">Use my current location</p>
+                      <p className="text-xs text-gray-700 leading-snug">{gpsAddress}</p>
+                    </div>
+                  </div>
+                )}
+                {gpsStatus === 'requesting' && (
+                  <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full border-2 border-orange-400 border-t-transparent animate-spin" />
+                    <p className="text-xs text-gray-500">Detecting your location...</p>
+                  </div>
+                )}
+                {/* Different address option */}
+                <div className={`rounded-xl border p-3 flex items-start gap-3 cursor-pointer transition-colors ${addressMode === 'manual' ? 'border-orange-400 bg-orange-50' : 'border-gray-100 bg-gray-50'}`}
+                  onClick={() => { setAddressMode('manual'); setForm(f => ({ ...f, address: '' })); }}>
+                  <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${addressMode === 'manual' ? 'border-orange-500' : 'border-gray-300'}`}>
+                    {addressMode === 'manual' && <div className="w-2 h-2 rounded-full bg-orange-500" />}
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-gray-600 uppercase tracking-wider mb-0.5">Deliver somewhere else</p>
+                    <p className="text-[10px] text-gray-400">Home, hostel, office — anywhere</p>
+                  </div>
+                </div>
+                {/* Address text input — always visible when manual, or when editing GPS address */}
+                {(addressMode === 'manual' || addressMode === 'gps') && (
+                  <textarea
+                    placeholder={addressMode === 'gps' ? `Add landmark or edit: ${gpsAddress}` : 'e.g. No. 5 Zik Ave, beside GTBank, Awka'}
+                    value={addressMode === 'manual' ? form.address : (form.address === gpsAddress ? '' : form.address)}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setForm(f => ({ ...f, address: val || (addressMode === 'gps' ? gpsAddress : '') }));
+                    }}
+                    rows={2}
+                    className={inputClass('address') + ' resize-none'}
+                  />
+                )}
                 {formErrors.address && <p className="text-[10px] text-red-500 font-bold mt-1 pl-1">{formErrors.address}</p>}
               </div>
             </div>
