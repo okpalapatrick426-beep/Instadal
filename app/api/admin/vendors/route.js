@@ -1,14 +1,9 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
 import bcrypt from 'bcryptjs';
+import { checkAdmin } from '@/lib/checkAdmin';
 
 // Fix 4: auth guard on every method — was missing entirely
-async function checkAdmin() {
-  const cookieStore = await cookies();
-  return cookieStore.get('admin_session')?.value === 'authenticated';
-}
-
 // GET — list all vendors
 export async function GET() {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
