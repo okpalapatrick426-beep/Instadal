@@ -25,7 +25,7 @@ export default function Home() {
   const [locationModal, setLocationModal]   = useState(false);
   const [currentSlide, setCurrentSlide]     = useState(0);
   const [glowing, setGlowing]               = useState({});
-  const [showSplash, setShowSplash]         = useState(true);
+  const [showSplash, setShowSplash]         = useState(false);
   const [fadeSplash, setFadeSplash]         = useState(false);
   const [cityReady, setCityReady]           = useState(false);
 
@@ -40,15 +40,14 @@ export default function Home() {
     setCityReady(true);
   }, []);
 
-  // Splash — show on very first visit per session; hide immediately if already shown
+  // Splash — only on very first visit per session
   useEffect(() => {
     const shown = sessionStorage.getItem('instadal_splash_shown');
     if (!shown) {
       sessionStorage.setItem('instadal_splash_shown', '1');
+      setShowSplash(true);
       setTimeout(() => setFadeSplash(true), 2600);
       setTimeout(() => setShowSplash(false), 3200);
-    } else {
-      setShowSplash(false);
     }
   }, []);
 
@@ -141,7 +140,7 @@ export default function Home() {
       {/* Header */}
       <header className="bg-white sticky top-0 z-40 px-4 py-3 flex items-center justify-between max-w-[600px] mx-auto border-b border-gray-100">
         <div className="cursor-pointer shrink-0" onClick={() => { setSearchTerm(''); setSelectedCategory('All'); }}>
-          <img src="/logo.jpeg" alt="Instadal" className="h-12 w-auto object-contain" />
+          <img src="/logo.jpeg" alt="Instadal" className="h-16 w-auto object-contain" />
         </div>
 
         <button onClick={() => setLocationModal(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-gray-50 transition-colors">
@@ -161,16 +160,16 @@ export default function Home() {
         </button>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button onClick={() => router.push('/orders')} className="w-8 h-8 rounded-full bg-gray-50 flex items-center justify-center text-gray-400 hover:text-orange-600 transition-colors">
-            <svg fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+          <button onClick={() => router.push("/orders")} className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center text-gray-400 hover:text-orange-600 transition-colors">
+            <svg fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
               <rect x="9" y="3" width="6" height="4" rx="2" strokeLinecap="round" strokeLinejoin="round"/>
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6M9 16h4"/>
             </svg>
           </button>
           <button onClick={() => router.push('/checkout')}
-            className={totalCartItems > 0 ? 'bg-orange-600 text-white px-3 py-2 rounded-full text-xs font-black flex items-center gap-1.5' : 'w-8 h-8 rounded-full bg-gray-50 flex items-center justify-center text-gray-400'}>
-            <svg fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-3.5 h-3.5">
+            className={totalCartItems > 0 ? 'bg-orange-600 text-white px-3 py-2 rounded-full text-xs font-black flex items-center gap-1.5' : 'w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center text-gray-400'}>
+            <svg fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 0 0-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 0 0-16.536-1.84M7.5 14.25 5.106 5.272M6 20.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm12.75 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" />
             </svg>
             {totalCartItems > 0 && totalCartItems}
