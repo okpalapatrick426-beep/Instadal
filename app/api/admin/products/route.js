@@ -1,11 +1,6 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
-
-async function checkAdmin() {
-  const cookieStore = await cookies();
-  return cookieStore.get('admin_session')?.value === 'authenticated';
-}
+import { checkAdmin } from '@/lib/checkAdmin';
 
 // GET — fetch products with vendor info, optionally filtered by status
 export async function GET(req) {
