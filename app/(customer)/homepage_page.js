@@ -698,12 +698,20 @@ export default function Home() {
         </div>
       )}
 
-      {/* ── DAL — AI FOOD ASSISTANT ──────────────────────────────────────────────
+      {/* ── DAL — AI ORDERING ASSISTANT ──────────────────────────────────────────
           Mounted only after splash has finished and vendors have loaded, so
           Dal always has real menu context the moment a user opens it.
+          locationSource tells Dal HOW the city was determined, so its
+          greeting can acknowledge GPS auto-detection naturally.
       ────────────────────────────────────────────────────────────────────────── */}
       {!showSplash && !loading && (
-        <DalWidget vendors={vendors} city={selectedCity} />
+        <DalWidget
+          vendors={vendors}
+          city={selectedCity}
+          locationSource={
+            showGpsBadge ? 'gps' : (selectedCity ? 'manual' : 'unknown')
+          }
+        />
       )}
     </div>
   );
