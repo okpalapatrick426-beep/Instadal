@@ -1,4 +1,5 @@
 import { CartProvider } from './CartContext';
+import ServiceWorkerRegistrar from './components/ServiceWorkerRegistrar';
 import './globals.css';
 
 export const metadata = {
@@ -49,6 +50,7 @@ export default function RootLayout({ children }) {
         <CartProvider>
           {children}
         </CartProvider>
+        <ServiceWorkerRegistrar />
       </body>
     </html>
   );
