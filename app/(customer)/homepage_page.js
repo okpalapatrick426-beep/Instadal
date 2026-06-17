@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCart } from '../CartContext';
+import DalWidget from '../components/DalWidget';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SPLASH: We check sessionStorage synchronously via useLayoutEffect so the
@@ -150,9 +151,9 @@ export default function Home() {
           .then(r => r.json())
           .then(d => {
             const rawCity =
-              d.address?.city ||
-              d.address?.town ||
-              d.address?.county ||
+              (d.address && d.address.city)  ||
+              (d.address && d.address.town)  ||
+              (d.address && d.address.county) ||
               null;
 
             // Try to match against known cities in two ways:
@@ -695,6 +696,14 @@ export default function Home() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── DAL — AI FOOD ASSISTANT ──────────────────────────────────────────────
+          Mounted only after splash has finished and vendors have loaded, so
+          Dal always has real menu context the moment a user opens it.
+      ────────────────────────────────────────────────────────────────────────── */}
+      {!showSplash && !loading && (
+        <DalWidget vendors={vendors} city={selectedCity} />
       )}
     </div>
   );
