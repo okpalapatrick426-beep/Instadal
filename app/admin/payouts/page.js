@@ -201,7 +201,7 @@ export default function AdminPayouts() {
               history.map(p => (
                 <div key={p.id} className="bg-gray-900 border border-gray-800 rounded-2xl p-4 flex items-center justify-between">
                   <div>
-                    <p className="font-black text-sm text-white">{p.vendors?.name}</p>
+                    <p className="font-black text-sm text-white">{p.vendors && p.vendors.name}</p>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {formatDate(p.period_start)} → {formatDate(p.period_end)}
                     </p>
