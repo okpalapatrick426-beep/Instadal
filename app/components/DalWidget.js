@@ -250,6 +250,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
           vendors,
           city,
           locationSource,
+          sessionId: activeId,
         }),
       });
 
