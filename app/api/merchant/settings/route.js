@@ -5,7 +5,8 @@ import bcrypt from 'bcryptjs';
 
 async function getVendorId() {
   const cookieStore = await cookies();
-  return cookieStore.get('merchant_session')?.value || null;
+  const cookieObj = cookieStore.get('merchant_session');
+  return cookieObj ? cookieObj.value : null;
 }
 
 // GET — return vendor profile (city shown read-only, not editable)
@@ -15,11 +16,14 @@ export async function GET() {
 
   const { data: vendor, error } = await supabase
     .from('vendors')
-    .select('id, name, email, phone, category, city, zone, prep_time_minutes, bank_name, account_number, account_name, description, payout_percentage')
+    .select(
+      'id, name, email, phone, category, city, zone, prep_time_minutes, bank_name, ' +
+      'account_number, account_name, description, payout_percentage, ' +
+      'opens_at, closes_at, manual_override'
+    )
     .eq('id', vendorId)
     .single();
 
-  // Fix M: include payout_percentage so vendor can see their cut (read-only)
   if (error || !vendor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   return NextResponse.json({ vendor });
@@ -35,7 +39,10 @@ export async function PUT(req) {
   const body = await req.json();
 
   // Explicitly list allowed fields — city is excluded on purpose
-  const { name, phone, category, prep_time_minutes, bank_name, account_number, account_name, description, logo_url } = body;
+  const {
+    name, phone, category, prep_time_minutes, bank_name, account_number, account_name,
+    description, logo_url, opens_at, closes_at, manual_override,
+  } = body;
 
   // Block city change attempt even if someone sends it directly
   if (body.city !== undefined) {
@@ -43,6 +50,20 @@ export async function PUT(req) {
       { error: 'City can only be changed by an admin. Contact support if you need to update your location.' },
       { status: 403 }
     );
+  }
+
+  // Validate manual_override value if provided
+  if (manual_override !== undefined && manual_override !== null && manual_override !== 'open' && manual_override !== 'closed') {
+    return NextResponse.json({ error: 'Invalid override value' }, { status: 400 });
+  }
+
+  // Validate time format (HH:MM) if provided
+  const timePattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  if (opens_at !== undefined && opens_at !== null && !timePattern.test(opens_at)) {
+    return NextResponse.json({ error: 'Invalid opening time format' }, { status: 400 });
+  }
+  if (closes_at !== undefined && closes_at !== null && !timePattern.test(closes_at)) {
+    return NextResponse.json({ error: 'Invalid closing time format' }, { status: 400 });
   }
 
   const updates = {
@@ -56,7 +77,10 @@ export async function PUT(req) {
     account_name,
     description: description || null,
   };
-  if (logo_url !== undefined) updates.logo_url = logo_url;
+  if (logo_url !== undefined)        updates.logo_url        = logo_url;
+  if (opens_at !== undefined)        updates.opens_at        = opens_at;
+  if (closes_at !== undefined)       updates.closes_at       = closes_at;
+  if (manual_override !== undefined) updates.manual_override = manual_override;
 
   const { error } = await supabase
     .from('vendors')
