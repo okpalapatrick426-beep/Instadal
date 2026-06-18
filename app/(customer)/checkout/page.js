@@ -232,6 +232,8 @@ export default function CheckoutPage() {
           deliveryAddress: form.address,
           city,
           cartItems:       groupedCart,
+          nickname,
+          vendorIds:       uniqueVendorIds,
         }),
       });
 
