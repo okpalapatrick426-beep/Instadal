@@ -84,7 +84,7 @@ function ApproveModal({ product, onClose, onDone }) {
             </div>
             <div>
               <p className="font-black text-sm text-white">{product.name}</p>
-              <p className="text-xs text-gray-500">{product.vendors?.name} · Vendor price: <span className="text-orange-400 font-black">₦{vendorPrice.toLocaleString()}</span></p>
+              <p className="text-xs text-gray-500">{product.vendors && product.vendors.name} · Vendor price: <span className="text-orange-400 font-black">₦{vendorPrice.toLocaleString()}</span></p>
             </div>
           </div>
 
@@ -194,7 +194,7 @@ function RejectModal({ product, onClose, onDone }) {
           <button onClick={onClose} className="text-gray-500 hover:text-white">{icons.close}</button>
         </div>
         <div className="p-6 space-y-4">
-          <p className="text-sm text-gray-400">Tell <span className="text-white font-black">{product.vendors?.name}</span> why <span className="text-white font-black">{product.name}</span> was rejected. They'll see this note.</p>
+          <p className="text-sm text-gray-400">Tell <span className="text-white font-black">{product.vendors && product.vendors.name}</span> why <span className="text-white font-black">{product.name}</span> was rejected. They'll see this note.</p>
           <textarea
             placeholder="e.g. Image quality too low. Please resubmit with a clearer photo."
             value={note}
@@ -391,7 +391,7 @@ export default function AdminProducts() {
                           {statusLabel[p.status]}
                         </span>
                       </div>
-                      <p className="text-gray-500 text-xs mt-0.5 truncate">{p.vendors?.name} · {p.category}</p>
+                      <p className="text-gray-500 text-xs mt-0.5 truncate">{p.vendors && p.vendors.name} · {p.category}</p>
                       <div className="flex items-center gap-3 mt-1">
                         <span className="text-xs text-gray-600">Cost: <span className="text-white font-bold">₦{(p.price || 0).toLocaleString()}</span></span>
                         {p.customer_price && (
@@ -450,7 +450,7 @@ export default function AdminProducts() {
                         <div className="grid grid-cols-2 gap-2">
                           <div className="bg-gray-800/60 rounded-xl p-3">
                             <p className="text-xs text-gray-500 mb-0.5">Vendor</p>
-                            <p className="text-sm font-black text-white">{p.vendors?.name}</p>
+                            <p className="text-sm font-black text-white">{p.vendors && p.vendors.name}</p>
                           </div>
                           <div className="bg-gray-800/60 rounded-xl p-3">
                             <p className="text-xs text-gray-500 mb-0.5">Category</p>
@@ -462,7 +462,7 @@ export default function AdminProducts() {
                           </div>
                           <div className="bg-gray-800/60 rounded-xl p-3">
                             <p className="text-xs text-gray-500 mb-0.5">Payout %</p>
-                            <p className="text-sm font-black text-white">{p.vendors?.payout_percentage || '—'}%</p>
+                            <p className="text-sm font-black text-white">{(p.vendors && p.vendors.payout_percentage) || '—'}%</p>
                           </div>
                         </div>
 
