@@ -97,7 +97,7 @@ function TypingIndicator() {
   );
 }
 
-export default function DalWidget({ vendors = [], city = '', locationSource = 'unknown' }) {
+export default function DalWidget({ vendors = [], city = '', locationSource = 'unknown', closedCount = 0 }) {
   const router = useRouter();
   const { addToCart } = useCart();
 
@@ -182,6 +182,20 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
 
   // ── Build the GPS-aware greeting ─────────────────────────────────────────────
   function buildGreeting() {
+    const noVendorsOpen = vendors.length === 0;
+    const allClosedRightNow = noVendorsOpen && closedCount > 0;
+
+    if (allClosedRightNow) {
+      // There ARE vendors registered here, they're just outside their hours
+      // right now. Be specific about this rather than vaguely saying
+      // "nothing available" — it's a temporary, time-based thing, not a
+      // permanent gap in coverage.
+      return `Hey! I'm Dal 👋 — quick heads up: ${city ? 'the vendors in ' + city : 'the vendors here'} are closed right now (outside their operating hours), but they'll be back. Want me to remember what you're craving so I can suggest it the moment they open?`;
+    }
+    if (noVendorsOpen) {
+      // Genuinely no vendors registered in this city/zone at all
+      return `Hey! I'm Dal 👋 — I don't see any vendors set up in ${city || 'this area'} just yet. We're growing fast though! Try switching your delivery zone, or check back soon.`;
+    }
     if (locationSource === 'gps' && city) {
       return `Hey! I'm Dal 👋 — I noticed you're in ${city} (got that from your location). I know every vendor delivering there right now. What are you in the mood for?`;
     }
@@ -250,6 +264,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
           vendors,
           city,
           locationSource,
+          closedCount,
           sessionId: activeId,
         }),
       });
