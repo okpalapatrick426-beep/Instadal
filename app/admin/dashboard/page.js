@@ -33,10 +33,10 @@ export default function AdminDashboard() {
   }, []);
 
   const statCards = [
-    { label: 'Total Orders',     value: stats?.orders ?? 0,          color: 'text-orange-400', path: '/admin/orders' },
-    { label: 'Pending Orders',   value: stats?.pending ?? 0,          color: 'text-yellow-400', path: '/admin/orders' },
-    { label: 'Active Vendors',   value: stats?.vendors ?? 0,          color: 'text-green-400',  path: '/admin/vendors' },
-    { label: 'Pending Products', value: stats?.pendingProducts ?? 0,  color: 'text-blue-400',   path: '/admin/products' },
+    { label: 'Total Orders',     value: (stats && stats.orders !== undefined && stats.orders !== null) ? stats.orders : 0,                     color: 'text-orange-400', path: '/admin/orders' },
+    { label: 'Pending Orders',   value: (stats && stats.pending !== undefined && stats.pending !== null) ? stats.pending : 0,                   color: 'text-yellow-400', path: '/admin/orders' },
+    { label: 'Active Vendors',   value: (stats && stats.vendors !== undefined && stats.vendors !== null) ? stats.vendors : 0,                   color: 'text-green-400',  path: '/admin/vendors' },
+    { label: 'Pending Products', value: (stats && stats.pendingProducts !== undefined && stats.pendingProducts !== null) ? stats.pendingProducts : 0, color: 'text-blue-400',   path: '/admin/products' },
   ];
 
   return (
