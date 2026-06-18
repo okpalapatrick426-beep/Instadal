@@ -57,7 +57,7 @@ function OrdersContent() {
   useEffect(() => {
     fetch('/api/admin/settings')
       .then(r => r.json())
-      .then(d => setWaNumber(d.settings?.whatsapp_support || ''))
+      .then(d => setWaNumber((d.settings && d.settings.whatsapp_support) || ''))
       .catch(() => {});
   }, []);
 
@@ -96,7 +96,7 @@ function OrdersContent() {
       .then(r => r.json())
       .then(d => {
         if (d.success) {
-          setNewOrder({ ...pending, id: d.order?.id, status: 'pending', orderCode: d.order?.order_code });
+          setNewOrder({ ...pending, id: d.order && d.order.id, status: 'pending', orderCode: d.order && d.order.order_code });
           setState('success');
           localStorage.removeItem('instadal_pending_order');
           // Fix 4: clear cart HERE, only after order is confirmed
@@ -113,7 +113,7 @@ function OrdersContent() {
 
   // Fix 8: 1-second polling for active order on success screen
   useEffect(() => {
-    if (state !== 'success' || !newOrder?.id) return;
+    if (state !== 'success' || !newOrder || !newOrder.id) return;
     pollingIdRef.current = newOrder.id;
 
     const tick = async () => {
@@ -128,7 +128,7 @@ function OrdersContent() {
 
     pollingRef.current = setInterval(tick, 1000);
     return () => clearInterval(pollingRef.current);
-  }, [state, newOrder?.id]);
+  }, [state, newOrder && newOrder.id]);
 
   // Fix 8: 1-second polling for expanded order in history
   useEffect(() => {
