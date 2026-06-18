@@ -45,7 +45,7 @@ export default function AdminBanners() {
   useEffect(() => { fetch_(); }, []);
 
   const handleBannerImageUpload = async (e) => {
-    const file = e.target.files?.[0];
+    const file = e.target.files && e.target.files[0];
     if (!file) return;
     setImageUploading(true);
     const fd = new FormData();
@@ -203,7 +203,7 @@ export default function AdminBanners() {
                     className="flex-1 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500"
                   />
                   <button
-                    onClick={() => bannerImgRef.current?.click()}
+                    onClick={() => bannerImgRef.current && bannerImgRef.current.click()}
                     disabled={imageUploading}
                     className="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white text-xs font-black px-3 rounded-xl transition-colors whitespace-nowrap"
                   >
