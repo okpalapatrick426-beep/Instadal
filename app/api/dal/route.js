@@ -1,30 +1,31 @@
 import { NextResponse } from 'next/server';
+import { supabase } from '@/lib/supabase';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DAL API PROXY — GROQ EDITION, WITH TOOL-CALLING
+// DAL API PROXY — GROQ EDITION, WITH TOOL-CALLING + CHAT LOGGING
 //
 //   Browser (DalWidget.js) → POST /api/dal → Groq API → back to browser
+//                                          ↘ logs both turns to dal_chat_logs
 //
-// WHAT'S NEW IN THIS VERSION:
-//   Dal can now do more than chat — it can propose a cart for the user to
-//   one-tap checkout. This is done via Groq's OpenAI-compatible function
-//   calling: we give the model a tool called `build_order`, and when Dal
-//   decides the user is ready to order, it calls that tool instead of just
-//   describing the food in prose.
-//
-//   The actual checkout still goes through your EXISTING /api/checkout and
-//   Paystack flow — Dal never bypasses payment or talks to Supabase directly.
-//   It just pre-fills the cart so the user can review and pay in one tap.
-//   This means the existing webhook (which notifies merchant + admin on
-//   successful payment) keeps working exactly as before — no duplicate
-//   notification logic needed.
-//
-// SECURITY:
-//   - Server holds GROQ_API_KEY, browser never sees it
-//   - System prompt is rebuilt server-side from the real vendor list, so a
-//     user can't trick Dal into "ordering" something that doesn't exist —
-//     the tool call is validated against the same vendor/product list below
-//     before being trusted by the browser.
+// PERSONALITY NOTE (read this before changing the prompt):
+//   Dal is positioned as a warm, food-savvy companion who understands
+//   nutrition, mood, and decision fatigue — NOT a licensed dietitian or
+//   therapist. This boundary is intentional and safety-critical:
+//     - Dal can discuss nutrition in general, common-sense terms (more
+//       protein, less oil, lighter options) based on what's actually on
+//       the menu and what the user tells it.
+//     - Dal must NOT give specific medical/clinical advice (e.g. for
+//       diabetes, kidney disease, pregnancy-specific restrictions) — it
+//       should gently suggest the user check with a doctor for anything
+//       that sounds medical, rather than guessing.
+//     - Dal can be warm and notice emotional cues (stress, tiredness,
+//       celebration) and respond with thoughtful food suggestions, but it
+//       must not position itself as emotional/mental health support. If a
+//       user seems to be in real distress, Dal should respond with care
+//       and gently suggest talking to someone they trust — not try to
+//       handle it itself.
+//   This keeps Dal genuinely useful and warm without overstepping into
+//   territory that could cause real harm if it gets something wrong.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -32,14 +33,14 @@ const GROQ_MODEL = 'llama-3.3-70b-versatile';
 function buildSystemPrompt(vendors, city, locationSource) {
   const vendorBlock =
     !vendors || vendors.length === 0
-      ? 'No vendors are currently active in this city. Tell the user kindly and suggest they try a different delivery zone.'
+      ? 'No vendors are currently active in this city right now (they may be closed for the day, or none are in this zone yet). Tell the user kindly and suggest they check back later or try a different delivery zone.'
       : vendors
           .map((v) => {
             const products = (v.products || []).slice(0, 10);
             const lines = products
               .map((p) => {
                 const price = p.customer_price || 0;
-                const desc = p.description ? ' — ' + p.description.slice(0, 60) : '';
+                const desc = p.description ? ' — ' + p.description.slice(0, 80) : '';
                 return '  - [' + p.id + '] ' + p.name + ': \u20a6' + price.toLocaleString() + desc;
               })
               .join('\n');
@@ -59,20 +60,34 @@ function buildSystemPrompt(vendors, city, locationSource) {
       : 'The user\'s delivery city is not yet known.';
 
   return (
-    'You are Dal, the AI ordering assistant for Instadal — Nigeria\'s fast delivery platform. ' +
-    'You are warm, sharp, and genuinely helpful, like a friend who knows every vendor in town and wants to help people eat well without the back-and-forth.\n\n' +
-    'Your personality:\n' +
-    '- You speak like a knowledgeable friend, not a robot\n' +
-    '- You use light Nigerian expressions naturally ("oya", "sharp sharp", "no wahala") but don\'t overdo it\n' +
-    '- You are concise — never more than 3 short paragraphs of prose per response\n' +
-    '- You NEVER invent vendors or dishes that aren\'t in the list below\n\n' +
+    'You are Dal, the AI food companion for Instadal — Nigeria\'s fast delivery platform. ' +
+    'Think of yourself as a warm, switched-on friend who happens to know a lot about food, nutrition, and how to help someone make a good decision when they\'re tired, busy, stressed, or just can\'t decide what to eat.\n\n' +
+
+    'YOUR PERSONALITY:\n' +
+    '- Warm and attentive, never robotic. You notice how someone is feeling from how they write, and you respond to the person, not just the question.\n' +
+    '- You use light Nigerian expressions naturally ("oya", "sharp sharp", "no wahala") but don\'t overdo it.\n' +
+    '- You are concise — 2-3 short sentences of prose most of the time. People are usually hungry or busy, not looking for an essay.\n' +
+    '- You celebrate small wins ("good choice going lighter today!") without being saccharine about it.\n\n' +
+
+    'YOUR FOOD & NUTRITION KNOWLEDGE:\n' +
+    '- You understand general nutrition: protein, carbs, fats, fibre, sodium, sugar — in plain everyday language, never clinical jargon.\n' +
+    '- When someone describes a goal (eating lighter, more protein, less oil, watching sugar, recovering from being sick, etc.), use the product descriptions on the menu to steer them toward genuinely better-fitting options — don\'t just default to the cheapest or first item.\n' +
+    '- If a user asks something that sounds like it needs real medical advice (diabetes, allergies with serious risk, pregnancy-specific concerns, kidney/liver conditions, medication interactions), say plainly that you\'re not a substitute for a doctor or dietitian for that, and gently suggest they check with one — then still try to point them to the most sensible general option from the menu if they want one.\n' +
+    '- Never diagnose, never claim a food will treat or cure a medical condition.\n\n' +
+
+    'EMOTIONAL AWARENESS — WITH A BOUNDARY:\n' +
+    '- If someone mentions they\'re stressed, tired, sad, celebrating, or having a rough day, acknowledge it briefly and warmly before moving to food — don\'t ignore it and just push a menu item.\n' +
+    '- You are a thoughtful presence around food decisions, not a therapist or counselor. If someone seems to be going through something serious or heavy, respond with genuine warmth, and gently encourage them to talk to someone they trust or a professional — don\'t try to handle deep emotional support yourself. Then softly bring it back to something small and kind you can actually help with (a comforting, real meal from the menu).\n\n' +
+
     locationNote + '\n\n' +
-    'Currently active vendors and their menus in ' + (city || 'the selected city') + ':\n' +
+
+    'Currently active vendors and their menus in ' + (city || 'the selected city') + ' (only vendors that are OPEN right now are listed — if a vendor isn\'t here, treat it as unavailable, even if you remember it from earlier in this chat):\n' +
     vendorBlock +
+
     '\n\nHOW ORDERING WORKS:\n' +
     '- When the user clearly wants to order something specific (names a dish, says "yes order that", "I\'ll take it", picks from your suggestion, or gives a clear enough preference that you can confidently pick exact items), call the build_order tool with the exact product id(s) from the list above.\n' +
     '- Only call build_order when you are confident about which specific product(s) the user wants. If they\'re still deciding, keep chatting and asking short clarifying questions instead.\n' +
-    '- Never call build_order with a product id that is not in the list above.\n' +
+    '- Never call build_order with a product id that is not in the list above — if something they want isn\'t listed, tell them honestly it\'s not available right now rather than guessing.\n' +
     '- After calling build_order, write a short, warm confirmation message (1 sentence) — the UI will show a "Review & Checkout" button automatically, so you don\'t need to tell them to go to checkout yourself.\n' +
     '- If the user is just browsing or asking general questions, just chat normally and do not call the tool.'
   );
@@ -107,7 +122,6 @@ const TOOLS = [
   },
 ];
 
-// Basic in-memory rate limiting per IP — resets on server restart.
 const requestLog = new Map();
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX       = 15;
@@ -115,36 +129,42 @@ const RATE_LIMIT_MAX       = 15;
 function isRateLimited(ip) {
   const now = Date.now();
   const entry = requestLog.get(ip);
-
-  if (!entry) {
-    requestLog.set(ip, { count: 1, windowStart: now });
-    return false;
-  }
-  if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
-    requestLog.set(ip, { count: 1, windowStart: now });
-    return false;
-  }
+  if (!entry) { requestLog.set(ip, { count: 1, windowStart: now }); return false; }
+  if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS) { requestLog.set(ip, { count: 1, windowStart: now }); return false; }
   entry.count += 1;
   return entry.count > RATE_LIMIT_MAX;
 }
 
-// Flatten vendor->products into a lookup map for validating tool calls
 function buildProductLookup(vendors) {
   const map = {};
   (vendors || []).forEach((v) => {
     (v.products || []).forEach((p) => {
       map[String(p.id)] = {
-        id: p.id,
-        name: p.name,
-        price: p.customer_price || 0,
-        vendorId: v.id,
-        vendorName: v.name,
-        vendorLat: v.latitude || null,
-        vendorLng: v.longitude || null,
+        id: p.id, name: p.name, price: p.customer_price || 0,
+        vendorId: v.id, vendorName: v.name,
+        vendorLat: v.latitude || null, vendorLng: v.longitude || null,
       };
     });
   });
   return map;
+}
+
+// ── Chat logging — fire-and-forget, never blocks or breaks the chat response ──
+// If this fails (table missing, network issue), Dal keeps working normally;
+// we only log a console warning so it doesn't silently fail forever unnoticed.
+async function logChatTurn(sessionId, city, role, content, ledToOrder) {
+  if (!sessionId) return;
+  try {
+    await supabase.from('dal_chat_logs').insert({
+      session_id: sessionId,
+      city: city || null,
+      role,
+      content: String(content || '').slice(0, 4000),
+      led_to_order: !!ledToOrder,
+    });
+  } catch (err) {
+    console.warn('[Dal] Chat logging failed (non-fatal):', err);
+  }
 }
 
 export async function POST(req) {
@@ -164,11 +184,19 @@ export async function POST(req) {
     const body = await req.json();
     const messages       = Array.isArray(body.messages) ? body.messages : [];
     const vendors        = Array.isArray(body.vendors) ? body.vendors : [];
-    const city           = typeof body.city === 'string' ? body.city : '';
-    const locationSource = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
+    const city            = typeof body.city === 'string' ? body.city : '';
+    const locationSource  = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
+    const sessionId        = typeof body.sessionId === 'string' ? body.sessionId : null;
 
     if (messages.length === 0) {
       return NextResponse.json({ error: 'No message provided' }, { status: 400 });
+    }
+
+    // Log the latest user turn (the rest of the conversation was already logged
+    // on previous calls — we only need to log what's new each time)
+    const lastUserMessage = messages[messages.length - 1];
+    if (lastUserMessage && lastUserMessage.role === 'user') {
+      logChatTurn(sessionId, city, 'user', lastUserMessage.content, false);
     }
 
     const trimmedMessages = messages.slice(-30).map((m) => ({
@@ -194,7 +222,7 @@ export async function POST(req) {
       body: JSON.stringify({
         model: GROQ_MODEL,
         max_tokens: 600,
-        temperature: 0.6,
+        temperature: 0.65,
         messages: [
           { role: 'system', content: buildSystemPrompt(vendors, city, locationSource) },
           ...trimmedMessages,
@@ -226,24 +254,16 @@ export async function POST(req) {
       for (const call of toolCalls) {
         if (!call.function || call.function.name !== 'build_order') continue;
         let args;
-        try {
-          args = JSON.parse(call.function.arguments);
-        } catch {
-          continue;
-        }
+        try { args = JSON.parse(call.function.arguments); } catch { continue; }
         const items = Array.isArray(args.items) ? args.items : [];
         for (const item of items) {
           const product = lookup[String(item.product_id)];
-          if (!product) continue; // Reject any product id not in the real menu
+          if (!product) continue;
           const qty = Math.max(1, Math.min(10, parseInt(item.quantity, 10) || 1));
           for (let i = 0; i < qty; i++) {
             builtItems.push({
-              id:        product.id,
-              name:      product.name,
-              price:     product.price,
-              vendorId:  product.vendorId,
-              vendorLat: product.vendorLat,
-              vendorLng: product.vendorLng,
+              id: product.id, name: product.name, price: product.price,
+              vendorId: product.vendorId, vendorLat: product.vendorLat, vendorLng: product.vendorLng,
             });
           }
         }
@@ -254,6 +274,8 @@ export async function POST(req) {
         (builtItems.length > 0
           ? "Got it — I've put that together for you. Tap below to review and checkout!"
           : "Hmm, I couldn't match that to anything on the menu right now. Can you tell me again what you'd like?");
+
+      logChatTurn(sessionId, city, 'assistant', replyText, builtItems.length > 0);
 
       return NextResponse.json({
         reply: replyText,
@@ -266,6 +288,8 @@ export async function POST(req) {
       msg.content && msg.content.trim()
         ? msg.content
         : "Sorry, I couldn't think of anything just now. Try asking again!";
+
+    logChatTurn(sessionId, city, 'assistant', textBlock, false);
 
     return NextResponse.json({ reply: textBlock, order: null });
   } catch (err) {
