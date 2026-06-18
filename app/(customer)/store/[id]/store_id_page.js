@@ -6,7 +6,7 @@ import { useCart } from '../../../CartContext';
 export default function StorePage() {
   const router   = useRouter();
   const params   = useParams();
-  const vendorId = params?.id;
+  const vendorId = params && params.id;
   const { cart, addToCart } = useCart();
 
   const [vendor, setVendor]   = useState(null);
@@ -34,8 +34,8 @@ export default function StorePage() {
       name:      item.name,
       price:     item.customer_price || item.price || 0,
       vendorId:  vendorId,
-      vendorLat: vendor?.latitude  || null,
-      vendorLng: vendor?.longitude || null,
+      vendorLat: (vendor && vendor.latitude)  || null,
+      vendorLng: (vendor && vendor.longitude) || null,
     });
     setGlowing(p => ({ ...p, [item.id]: true }));
     setTimeout(() => setGlowing(p => ({ ...p, [item.id]: false })), 800);
