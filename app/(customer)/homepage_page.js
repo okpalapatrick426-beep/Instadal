@@ -298,6 +298,12 @@ export default function Home() {
           z-[200] so it sits above everything including the sticky header.
           Fades out via opacity transition before being unmounted.
           The homepage is fully rendered underneath — the overlay hides it.
+
+          BRAND PALETTE: black, yellow, white — matching the new logo, which
+          already has a black background, so the logo sits directly on the
+          splash background with no white card needed. Yellow is used for
+          the accent glow and loading dots, echoing the leaf/lamp detail in
+          the logo artwork itself.
       ────────────────────────────────────────────────────────────────────────── */}
       {showSplash && (
         <div
@@ -306,28 +312,29 @@ export default function Home() {
             'transition-opacity duration-500 ' +
             (fadeSplash ? 'opacity-0 pointer-events-none' : 'opacity-100')
           }
-          style={{ background: 'linear-gradient(160deg,#c2410c 0%,#ea580c 40%,#f97316 100%)' }}
+          style={{ background: '#000000' }}
         >
-          {/* Decorative blobs */}
+          {/* Decorative yellow glow blobs */}
           <div
-            className="absolute top-0 right-0 w-72 h-72 rounded-full opacity-10"
+            className="absolute top-0 right-0 w-72 h-72 rounded-full opacity-[0.08]"
             style={{
-              background: 'radial-gradient(circle,#fff 0%,transparent 70%)',
+              background: 'radial-gradient(circle,#facc15 0%,transparent 70%)',
               transform: 'translate(30%,-30%)',
             }}
           />
           <div
-            className="absolute bottom-0 left-0 w-96 h-96 rounded-full opacity-10"
+            className="absolute bottom-0 left-0 w-96 h-96 rounded-full opacity-[0.08]"
             style={{
-              background: 'radial-gradient(circle,#fff 0%,transparent 70%)',
+              background: 'radial-gradient(circle,#facc15 0%,transparent 70%)',
               transform: 'translate(-30%,30%)',
             }}
           />
 
           <div className="flex flex-col items-center gap-10 relative z-10">
-            <div className="bg-white rounded-3xl px-10 py-6 shadow-2xl">
-              <img src="/logo.jpeg" alt="Instadal" className="w-56 h-auto object-contain" />
-            </div>
+            {/* Logo sits directly on black — no card needed since the logo
+                artwork already has a black background built in */}
+            <img src="/logo.jpeg" alt="Instadal" className="w-64 h-auto object-contain" />
+
             <div className="flex flex-col items-center gap-4">
               <p className="text-white font-black text-sm tracking-widest uppercase opacity-90">
                 Fast. Fresh. Delivered.
@@ -336,7 +343,7 @@ export default function Home() {
                 {[0, 180, 360].map(d => (
                   <div
                     key={d}
-                    className="w-2 h-2 rounded-full bg-white animate-bounce"
+                    className="w-2 h-2 rounded-full bg-yellow-400 animate-bounce"
                     style={{ animationDelay: d + 'ms' }}
                   />
                 ))}
