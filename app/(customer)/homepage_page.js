@@ -91,6 +91,7 @@ export default function Home() {
 
   // ── Content ─────────────────────────────────────────────────────────────────
   const [vendors,          setVendors]          = useState([]);
+  const [closedCount,      setClosedCount]      = useState(0);
   const [banners,          setBanners]          = useState(DEFAULT_BANNERS);
   const [loading,          setLoading]          = useState(true);
   const [searchTerm,       setSearchTerm]       = useState('');
@@ -121,7 +122,13 @@ export default function Home() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── CITY AUTO-DETECT ────────────────────────────────────────────────────────
-  // Priority: 1) saved localStorage  2) GPS detection  3) default 'Port Harcourt'
+  // Priority: 1) saved localStorage  2) GPS detection  3) ask the user (no silent wrong guess)
+  //
+  // IMPORTANT: we never silently default to a specific city like "Port Harcourt"
+  // when detection fails. A wrong silent guess is worse than asking — it
+  // quietly shows someone the wrong vendors with no indication anything went
+  // wrong. If GPS is denied, unavailable, or doesn't match any known city
+  // closely enough, we open the city picker directly instead.
   useEffect(() => {
     const saved = localStorage.getItem('instadal_city');
 
@@ -134,65 +141,88 @@ export default function Home() {
 
     // No saved city — try GPS auto-detect
     if (!navigator.geolocation) {
-      setSelectedCity('Port Harcourt');
       setCityReady(true);
+      setLocationModal(true); // ask, don't guess
       return;
     }
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const { latitude, longitude } = pos.coords;
+        const { latitude, longitude, accuracy } = pos.coords;
 
-        // First try Nominatim for a raw city name
+        // First try Nominatim for a raw city/LGA name — Nigerian reverse
+        // geocoding frequently returns the Local Government Area name
+        // (e.g. "Awka South") rather than the city name itself, so we lean
+        // more heavily on coordinate-proximity matching than on the raw
+        // string match, since LGA names rarely match our known city list
+        // exactly.
         fetch(
-          `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`,
+          `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&zoom=10`,
           { headers: { 'Accept-Language': 'en' } }
         )
           .then(r => r.json())
           .then(d => {
             const rawCity =
-              (d.address && d.address.city)  ||
-              (d.address && d.address.town)  ||
-              (d.address && d.address.county) ||
+              (d.address && d.address.city)    ||
+              (d.address && d.address.town)    ||
+              (d.address && d.address.county)  ||
+              (d.address && d.address.state_district) ||
               null;
 
-            // Try to match against known cities in two ways:
-            // 1. Direct name match (case-insensitive)
-            // 2. Proximity match (closest city centre within 30km)
             const cityList = cities;
-            let matched = null;
 
+            // Proximity match FIRST — this is the most reliable signal we
+            // have, since it's based on actual coordinates rather than
+            // potentially-mismatched place names. Direct name match is a
+            // secondary signal only used to break ties or sanity-check.
+            const proximityMatch = matchCityByCoords(latitude, longitude, cityList);
+
+            let nameMatch = null;
             if (rawCity) {
-              matched = cityList.find(
+              nameMatch = cityList.find(
                 c => c.toLowerCase() === rawCity.toLowerCase()
               ) || null;
             }
 
-            if (!matched) {
-              matched = matchCityByCoords(latitude, longitude, cityList);
-            }
+            // Prefer proximity match — it's grounded in real coordinates.
+            // Only fall back to name match if proximity found nothing
+            // within range (e.g. user is genuinely outside all known
+            // delivery zones, but Nominatim happened to return an exact
+            // known city name anyway).
+            const matched = proximityMatch || nameMatch;
 
-            const resolved = matched || 'Port Harcourt';
-            setSelectedCity(resolved);
-            setGpsCity(resolved);
-            // Do NOT persist to localStorage — user hasn't explicitly chosen yet.
-            // They can tap "Change" to confirm and save.
+            if (matched) {
+              setSelectedCity(matched);
+              setGpsCity(matched);
+              // Do NOT persist to localStorage — user hasn't explicitly
+              // confirmed yet. They tap "Confirm" to save it.
+            } else {
+              // Honest "we don't know" — open the picker instead of guessing
+              setLocationModal(true);
+            }
           })
           .catch(() => {
             // Nominatim failed — fall back to coordinate matching only
             const matched = matchCityByCoords(latitude, longitude, cities);
-            const resolved = matched || 'Port Harcourt';
-            setSelectedCity(resolved);
-            setGpsCity(resolved);
+            if (matched) {
+              setSelectedCity(matched);
+              setGpsCity(matched);
+            } else {
+              setLocationModal(true);
+            }
           })
           .finally(() => setCityReady(true));
       },
       () => {
-        // GPS denied or unavailable
-        setSelectedCity('Port Harcourt');
+        // GPS denied or unavailable — ask, don't guess
         setCityReady(true);
+        setLocationModal(true);
       },
-      { enableHighAccuracy: false, timeout: 6000, maximumAge: 300000 }
+      // enableHighAccuracy: true forces the browser to use real GPS hardware
+      // when available (phones) rather than settling for fast-but-imprecise
+      // WiFi/IP-based positioning, which is what was causing wrong-city
+      // results on laptops without GPS chips.
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -232,6 +262,10 @@ export default function Home() {
         if (d.banners && d.banners.length > 0) setBanners(d.banners);
         if (d.categories && d.categories.length > 0) setAPIcategories(['All', ...d.categories]);
         if (d.cities     && d.cities.length     > 0) setAPIcities(d.cities);
+        // closedCount tells Dal WHY the vendor list might be empty —
+        // "0 vendors, 4 closed right now" is a very different message than
+        // "0 vendors, 0 registered here at all" and Dal should say so.
+        setClosedCount(typeof d.closedCount === 'number' ? d.closedCount : 0);
         setLoading(false);
       })
       .catch(() => setLoading(false));
@@ -715,6 +749,7 @@ export default function Home() {
         <DalWidget
           vendors={vendors}
           city={selectedCity}
+          closedCount={closedCount}
           locationSource={
             showGpsBadge ? 'gps' : (selectedCity ? 'manual' : 'unknown')
           }
