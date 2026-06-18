@@ -30,24 +30,30 @@ import { supabase } from '@/lib/supabase';
 
 const GROQ_MODEL = 'llama-3.3-70b-versatile';
 
-function buildSystemPrompt(vendors, city, locationSource) {
-  const vendorBlock =
-    !vendors || vendors.length === 0
-      ? 'No vendors are currently active in this city right now (they may be closed for the day, or none are in this zone yet). Tell the user kindly and suggest they check back later or try a different delivery zone.'
-      : vendors
-          .map((v) => {
-            const products = (v.products || []).slice(0, 10);
-            const lines = products
-              .map((p) => {
-                const price = p.customer_price || 0;
-                const desc = p.description ? ' — ' + p.description.slice(0, 80) : '';
-                return '  - [' + p.id + '] ' + p.name + ': \u20a6' + price.toLocaleString() + desc;
-              })
-              .join('\n');
-            const prep = v.prep_time_minutes || 25;
-            return (
-              '\n**' + v.name + '** (vendor id: ' + v.id + ', ' + v.category + ', ' +
-              prep + '-' + (prep + 15) + ' min):\n' + lines
+function buildSystemPrompt(vendors, city, locationSource, closedCount) {
+  const noVendorsAvailable = !vendors || vendors.length === 0;
+  const allClosedRightNow  = noVendorsAvailable && closedCount > 0;
+
+  const vendorBlock = noVendorsAvailable
+    ? (
+        allClosedRightNow
+          ? 'There are vendors registered in ' + (city || 'this city') + ', but ALL of them are currently outside their operating hours (closed right now, not permanently gone). Be specific and honest about this: tell the user it is a time-of-day thing and they are genuinely closed right now, not that there is "nothing available in this area." Do not vaguely suggest trying a different zone unless they ask — the real fix here is just waiting for opening hours, which you do not know exactly, so suggest checking back later today.'
+          : 'There are no vendors registered in ' + (city || 'this city') + ' at all yet — this is a coverage gap, not a temporary closure. Tell the user honestly that Instadal does not have vendors set up there yet, and suggest trying a different delivery zone if they have one nearby, or checking back as Instadal expands.'
+      )
+    : vendors
+        .map((v) => {
+          const products = (v.products || []).slice(0, 10);
+          const lines = products
+            .map((p) => {
+              const price = p.customer_price || 0;
+              const desc = p.description ? ' — ' + p.description.slice(0, 80) : '';
+              return '  - [' + p.id + '] ' + p.name + ': \u20a6' + price.toLocaleString() + desc;
+            })
+            .join('\n');
+          const prep = v.prep_time_minutes || 25;
+          return (
+            '\n**' + v.name + '** (vendor id: ' + v.id + ', ' + v.category + ', ' +
+            prep + '-' + (prep + 15) + ' min):\n' + lines
             );
           })
           .join('\n');
