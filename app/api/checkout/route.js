@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 export async function POST(req) {
   try {
-    const { email, amount, customerName, customerPhone, deliveryAddress, city, cartItems } = await req.json();
+    const { email, amount, customerName, customerPhone, deliveryAddress, city, cartItems, nickname, vendorIds } = await req.json();
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
@@ -23,6 +23,8 @@ export async function POST(req) {
           delivery_address: deliveryAddress,
           city: city || 'Port Harcourt',
           cart_items: cartItems,
+          nickname: nickname || null,
+          vendor_ids: vendorIds || [],
         },
       }),
     });
