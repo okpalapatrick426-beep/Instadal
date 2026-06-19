@@ -325,7 +325,7 @@ export default function AnalyticsDashboard() {
           <button onClick={() => router.push('/admin/dashboard')} className="text-gray-500 hover:text-white text-xs font-black">← Dashboard</button>
           <span className="text-gray-700">|</span>
           <span className="font-black text-sm">Analytics</span>
-          {data?.meta?.zone !== 'all' && (
+          {data?.meta && data.meta.zone !== 'all' && (
             <span className="text-xs bg-orange-900/40 text-orange-400 px-2 py-0.5 rounded-full font-bold">{data.meta.zone}</span>
           )}
         </div>
