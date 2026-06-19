@@ -1,56 +1,106 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { supabase } from '@/lib/supabase';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ADMIN LOGIN — SECURE COOKIE
+// Admin login — handles both super admin and sub-admin (zone admin) login.
 //
-// BEFORE (vulnerability):
-//   Cookie value was the literal string "authenticated".
-//   Anyone who opened DevTools and set document.cookie =
-//   "admin_session=authenticated" was instantly logged in as admin.
+// Super admin: email matches ADMIN_EMAIL env var (or left blank for legacy),
+//              password checked against ADMIN_PASSWORD env var,
+//              session = HMAC cookie (no DB).
 //
-// AFTER (fixed):
-//   We generate a per-request HMAC token: HMAC-SHA256(timestamp, ADMIN_SECRET).
-//   The cookie holds this token. All admin routes verify it via checkAdmin()
-//   which also validates the HMAC — a forged or manually-typed value will fail.
-//
-// ACTION REQUIRED in Vercel:
-//   Add env var: ADMIN_SECRET = <any long random string, keep it secret>
-//   e.g. run:  openssl rand -hex 32
-//   This is separate from ADMIN_PASSWORD (the password the human types in).
-//
-// HOW checkAdmin() works (in each admin route):
-//   Parse the cookie as "timestamp.hmac", recompute the HMAC, compare.
-//   Token expires after 7 days (maxAge) enforced both by the cookie
-//   and by the timestamp check below.
+// Sub-admins:  email looked up in admins table,
+//              password checked via bcrypt,
+//              session stored in admin_sessions table,
+//              cookie value = raw random token.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function generateSessionToken() {
+function generateSuperToken() {
   const ts   = Date.now().toString();
   const hmac = crypto.createHmac('sha256', process.env.ADMIN_SECRET || 'fallback-change-me');
-  const sig  = hmac.update(ts).digest('hex');
-  return `${ts}.${sig}`;
+  return `${ts}.${hmac.update(ts).digest('hex')}`;
+}
+
+function generateSubToken() {
+  return crypto.randomBytes(48).toString('hex');
 }
 
 export async function POST(req) {
-  const { password } = await req.json();
+  const { email, password } = await req.json();
 
-  if (!password || password !== process.env.ADMIN_PASSWORD) {
-    // Uniform response — don't leak whether the password field was missing
-    // vs wrong (timing-safe enough for this use case)
+  if (!password) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  const token = generateSessionToken();
+  // ── Super admin path ───────────────────────────────────────────────────────
+  const superEmail    = process.env.ADMIN_EMAIL || '';
+  const superPassword = process.env.ADMIN_PASSWORD || '';
+  const isSuperLogin  = (!superEmail || email === superEmail) && password === superPassword;
 
-  const res = NextResponse.json({ success: true });
-  res.cookies.set('admin_session', token, {
-    httpOnly: true,                                    // not accessible via JS
-    secure:   process.env.NODE_ENV === 'production',  // HTTPS only in prod
-    sameSite: 'lax',                                  // CSRF protection
-    maxAge:   60 * 60 * 24 * 7,                       // 7 days
+  if (isSuperLogin) {
+    const token = generateSuperToken();
+    const res   = NextResponse.json({ success: true, role: 'super', name: 'Patrick' });
+    res.cookies.set('admin_session', token, {
+      httpOnly: true,
+      secure:   process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge:   60 * 60 * 24 * 7,
+      path:     '/',
+    });
+    return res;
+  }
+
+  // ── Sub-admin path ─────────────────────────────────────────────────────────
+  if (!email) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const { data: admin } = await supabase
+    .from('admins')
+    .select('id, name, email, password_hash, role, zone, is_active')
+    .eq('email', email.toLowerCase().trim())
+    .single();
+
+  if (!admin || !admin.is_active) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const passwordOk = await bcrypt.compare(password, admin.password_hash);
+  if (!passwordOk) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // Create DB session
+  const rawToken  = generateSubToken();
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+  // Clean up old sessions for this admin
+  await supabase
+    .from('admin_sessions')
+    .delete()
+    .eq('admin_id', admin.id)
+    .lt('expires_at', new Date().toISOString());
+
+  const { error: sessionError } = await supabase
+    .from('admin_sessions')
+    .insert({ admin_id: admin.id, token_hash: tokenHash, expires_at: expiresAt });
+
+  if (sessionError) {
+    return NextResponse.json({ success: false, error: 'Session error' }, { status: 500 });
+  }
+
+  // Update last_login_at
+  await supabase.from('admins').update({ last_login_at: new Date().toISOString() }).eq('id', admin.id);
+
+  const res = NextResponse.json({ success: true, role: admin.role, zone: admin.zone, name: admin.name });
+  res.cookies.set('admin_session', rawToken, {
+    httpOnly: true,
+    secure:   process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge:   60 * 60 * 24 * 7,
     path:     '/',
   });
-
   return res;
 }
