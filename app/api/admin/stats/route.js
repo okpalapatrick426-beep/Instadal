@@ -4,7 +4,8 @@ import { checkAdmin } from '@/lib/checkAdmin';
 
 // Fix A: this endpoint was completely unprotected before
 export async function GET() {
-  if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const admin = await checkAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const [
     { count: orders },
@@ -18,5 +19,11 @@ export async function GET() {
     supabase.from('products').select('*', { count: 'exact', head: true }).eq('status', 'pending_review'),
   ]);
 
-  return NextResponse.json({ orders, pending, vendors, pendingProducts });
+  return NextResponse.json({
+    orders,
+    pending,
+    vendors,
+    pendingProducts,
+    admin: { name: admin.name || 'Admin', role: admin.role || 'super', zone: admin.zone || null },
+  });
 }
