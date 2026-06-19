@@ -17,18 +17,21 @@ export async function GET() {
 export async function POST(req) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { title, subtitle, bg_class, display_order, image_url } = await req.json();
-  if (!title) return NextResponse.json({ error: 'Title is required' }, { status: 400 });
+  const { title, subtitle, bg_class, display_order, image_url, image_position } = await req.json();
+  if (!title && !image_url) {
+    return NextResponse.json({ error: 'Provide a title or an image' }, { status: 400 });
+  }
 
   const { data, error } = await supabase
     .from('banners')
     .insert({
-      title,
+      title: title || '',
       subtitle: subtitle || '',
       bg_class: bg_class || 'bg-gradient-to-r from-orange-500 to-amber-600',
       display_order: display_order || 0,
       is_active: true,
       image_url: image_url || null,
+      image_position: image_position || '50% 50%',
     })
     .select().single();
 
@@ -39,11 +42,18 @@ export async function POST(req) {
 export async function PUT(req) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { id, title, subtitle, bg_class, display_order, image_url } = await req.json();
+  const { id, title, subtitle, bg_class, display_order, image_url, image_position } = await req.json();
 
   const { error } = await supabase
     .from('banners')
-    .update({ title, subtitle, bg_class, display_order, image_url: image_url || null })
+    .update({
+      title: title || '',
+      subtitle,
+      bg_class,
+      display_order,
+      image_url: image_url || null,
+      image_position: image_position || '50% 50%',
+    })
     .eq('id', id);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
