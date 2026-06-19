@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 export async function POST(req) {
   try {
-    const { email, amount, customerName, customerPhone, deliveryAddress, city, cartItems, nickname, vendorIds } = await req.json();
+    const { email, amount, customerName, customerPhone, deliveryAddress, city, cartItems, scheduledFor } = await req.json();
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
@@ -17,14 +17,13 @@ export async function POST(req) {
         amount,
         callback_url: appUrl + '/orders',
         metadata: {
-          customer_name: customerName,
-          customer_email: email,
-          customer_phone: customerPhone,
+          customer_name:    customerName,
+          customer_email:   email,
+          customer_phone:   customerPhone,
           delivery_address: deliveryAddress,
-          city: city || 'Port Harcourt',
-          cart_items: cartItems,
-          nickname: nickname || null,
-          vendor_ids: vendorIds || [],
+          city:             city || 'Port Harcourt',
+          cart_items:       cartItems,
+          scheduled_for:    scheduledFor || null,
         },
       }),
     });
