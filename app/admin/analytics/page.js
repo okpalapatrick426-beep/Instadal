@@ -2,6 +2,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 
+// Force dynamic rendering — this is a client-only, auth-gated dashboard that
+// fetches live data on mount. It must never be statically prerendered at
+// build time (there's no admin session/API available during `next build`,
+// which previously caused "Cannot read properties of null (reading 'meta')").
+export const dynamic = 'force-dynamic';
+
 // ─── Tiny helpers ─────────────────────────────────────────────────────────────
 const fmt  = (n) => Number(n || 0).toLocaleString('en-NG');
 const fmtN = (n) => `₦${fmt(n)}`;
@@ -364,7 +370,7 @@ export default function AnalyticsDashboard() {
               <div className="space-y-8">
                 {/* KPI grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <KpiCard label="Total orders"      value={fmt(data.overview.totalOrders)}    sub={`${data.meta.from} → ${data.meta.to}`}    color="text-orange-400" />
+                  <KpiCard label="Total orders"      value={fmt(data.overview.totalOrders)}    sub={`${data.meta?.from || from} → ${data.meta?.to || to}`}    color="text-orange-400" />
                   <KpiCard label="GMV"               value={fmtN(data.overview.gmv)}           sub={`Delivered: ${fmtN(data.overview.deliveredGmv)}`} color="text-green-400" />
                   <KpiCard label="Instadal margin"   value={fmtN(data.overview.instadalMargin)} sub={`${pct(data.overview.marginRate)} of GMV`} color="text-blue-400" />
                   <KpiCard label="Avg order value"   value={fmtN(data.overview.avgOrderValue)} sub={`Delivery rate: ${pct(data.overview.deliveryRate)}`} color="text-yellow-400" />
