@@ -50,13 +50,20 @@ function buildSystemPrompt(vendors, city, locationSource, closedCount) {
               return '  - [' + p.id + '] ' + p.name + ': \u20a6' + price.toLocaleString() + desc;
             })
             .join('\n');
-          const prep = v.prep_time_minutes || 25;
+          const prep    = v.prep_time_minutes || 25;
+          const status  = v.status || 'open';
+          let statusNote = '';
+          if (status === 'closed') {
+            statusNote = ' [CLOSED right now, opens at ' + (v.opens_at || '8:00') + '. Do NOT call build_order for this vendor — instead offer to help the user schedule an order for when it reopens.]';
+          } else if (status === 'closing_soon') {
+            statusNote = ' [CLOSING SOON — past the cutoff for new immediate orders. You can suggest scheduling for tomorrow or later instead of ordering right now.]';
+          }
           return (
-            '\n**' + v.name + '** (vendor id: ' + v.id + ', ' + v.category + ', ' +
+            '\n**' + v.name + '**' + statusNote + ' (vendor id: ' + v.id + ', ' + v.category + ', ' +
             prep + '-' + (prep + 15) + ' min):\n' + lines
-            );
-          })
-          .join('\n');
+          );
+        })
+        .join('\n');
 
   const locationNote =
     locationSource === 'gps'
@@ -87,14 +94,15 @@ function buildSystemPrompt(vendors, city, locationSource, closedCount) {
 
     locationNote + '\n\n' +
 
-    'Currently active vendors and their menus in ' + (city || 'the selected city') + ' (only vendors that are OPEN right now are listed — if a vendor isn\'t here, treat it as unavailable, even if you remember it from earlier in this chat):\n' +
+    'Currently active vendors in ' + (city || 'the selected city') + '. Status is shown per vendor — CLOSED or CLOSING SOON vendors are included so you can offer scheduling, but NEVER call build_order for a vendor marked CLOSED or CLOSING SOON:\n' +
     vendorBlock +
 
     '\n\nHOW ORDERING WORKS:\n' +
-    '- When the user clearly wants to order something specific (names a dish, says "yes order that", "I\'ll take it", picks from your suggestion, or gives a clear enough preference that you can confidently pick exact items), call the build_order tool with the exact product id(s) from the list above.\n' +
-    '- Only call build_order when you are confident about which specific product(s) the user wants. If they\'re still deciding, keep chatting and asking short clarifying questions instead.\n' +
-    '- Never call build_order with a product id that is not in the list above — if something they want isn\'t listed, tell them honestly it\'s not available right now rather than guessing.\n' +
-    '- After calling build_order, write a short, warm confirmation message (1 sentence) — the UI will show a "Review & Checkout" button automatically, so you don\'t need to tell them to go to checkout yourself.\n' +
+    '- When the user clearly wants to order something specific from an OPEN vendor (names a dish, says "yes order that", "I\'ll take it", picks from your suggestion), call the build_order tool with the exact product id(s) from the list above.\n' +
+    '- NEVER call build_order for a vendor marked [CLOSED] or [CLOSING SOON] — those vendors cannot accept orders right now. Instead, warmly offer to help them schedule: ask what time they want the order delivered, tell them they can browse the menu and schedule at checkout. They can tap the vendor card on the homepage and tap "Schedule" to set a delivery time.\n' +
+    '- Only call build_order when you are confident about which specific product(s) the user wants AND the vendor is open. If they\'re still deciding, keep chatting.\n' +
+    '- Never call build_order with a product id that is not in the list above.\n' +
+    '- After calling build_order, write a short, warm confirmation message (1 sentence) — the UI will show a "Review & Checkout" button automatically.\n' +
     '- If the user is just browsing or asking general questions, just chat normally and do not call the tool.'
   );
 }
@@ -144,11 +152,13 @@ function isRateLimited(ip) {
 function buildProductLookup(vendors) {
   const map = {};
   (vendors || []).forEach((v) => {
+    const canOrder = v.can_order_now !== false; // defaults to orderable if status missing
     (v.products || []).forEach((p) => {
       map[String(p.id)] = {
         id: p.id, name: p.name, price: p.customer_price || 0,
         vendorId: v.id, vendorName: v.name,
         vendorLat: v.latitude || null, vendorLng: v.longitude || null,
+        canOrder,
       };
     });
   });
@@ -193,6 +203,7 @@ export async function POST(req) {
     const city            = typeof body.city === 'string' ? body.city : '';
     const locationSource  = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
     const sessionId        = typeof body.sessionId === 'string' ? body.sessionId : null;
+    const closedCount      = typeof body.closedCount === 'number' ? body.closedCount : 0;
 
     if (messages.length === 0) {
       return NextResponse.json({ error: 'No message provided' }, { status: 400 });
@@ -230,7 +241,7 @@ export async function POST(req) {
         max_tokens: 600,
         temperature: 0.65,
         messages: [
-          { role: 'system', content: buildSystemPrompt(vendors, city, locationSource) },
+          { role: 'system', content: buildSystemPrompt(vendors, city, locationSource, closedCount) },
           ...trimmedMessages,
         ],
         tools: TOOLS,
@@ -256,6 +267,7 @@ export async function POST(req) {
     if (toolCalls && toolCalls.length > 0) {
       const lookup = buildProductLookup(vendors);
       const builtItems = [];
+      let blockedClosedVendor = false;
 
       for (const call of toolCalls) {
         if (!call.function || call.function.name !== 'build_order') continue;
@@ -265,6 +277,13 @@ export async function POST(req) {
         for (const item of items) {
           const product = lookup[String(item.product_id)];
           if (!product) continue;
+          // Server-side enforcement: never build an order from a vendor
+          // that's closed or past its cutoff, even if the model tries to.
+          // The prompt tells Dal not to, but this is the actual guarantee.
+          if (!product.canOrder) {
+            blockedClosedVendor = true;
+            continue;
+          }
           const qty = Math.max(1, Math.min(10, parseInt(item.quantity, 10) || 1));
           for (let i = 0; i < qty; i++) {
             builtItems.push({
@@ -279,6 +298,8 @@ export async function POST(req) {
         (msg.content && msg.content.trim()) ||
         (builtItems.length > 0
           ? "Got it — I've put that together for you. Tap below to review and checkout!"
+          : blockedClosedVendor
+          ? "That vendor is closed right now, so I can't place that order — but you can schedule it for when they reopen! Want me to help with that?"
           : "Hmm, I couldn't match that to anything on the menu right now. Can you tell me again what you'd like?");
 
       logChatTurn(sessionId, city, 'assistant', replyText, builtItems.length > 0);
