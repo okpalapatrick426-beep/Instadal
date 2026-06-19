@@ -20,7 +20,19 @@ const icons = {
   refresh: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>,
 };
 
-const emptyForm = { title: '', subtitle: '', bg_class: BG_OPTIONS[0].value, display_order: '0', image_url: '' };
+const emptyForm = { title: '', subtitle: '', bg_class: BG_OPTIONS[0].value, display_order: '0', image_url: '', image_position: '50% 50%' };
+
+// "63% 40%" -> { x: 63, y: 40 } — falls back to centered if malformed
+function parsePosition(pos) {
+  if (!pos) return { x: 50, y: 50 };
+  const parts = String(pos).trim().split(/\s+/).map(p => parseFloat(p));
+  if (parts.length < 2 || parts.some(Number.isNaN)) return { x: 50, y: 50 };
+  return { x: parts[0], y: parts[1] };
+}
+function formatPosition(x, y) {
+  const clamp = (n) => Math.max(0, Math.min(100, Math.round(n)));
+  return clamp(x) + '% ' + clamp(y) + '%';
+}
 
 export default function AdminBanners() {
   const router = useRouter();
@@ -54,20 +66,54 @@ export default function AdminBanners() {
     fd.append('folder', 'instadal-banners');
     const res = await fetch('https://api.cloudinary.com/v1_1/dmv53apf6/image/upload', { method: 'POST', body: fd });
     const data = await res.json();
-    if (data.secure_url) setForm(f => ({ ...f, image_url: data.secure_url }));
+    if (data.secure_url) setForm(f => ({ ...f, image_url: data.secure_url, image_position: '50% 50%' }));
     setImageUploading(false);
     e.target.value = '';
   };
 
+  // ── REPOSITION: click/drag anywhere on the preview to shift the image's
+  // focal point. We convert the pointer's position within the preview box
+  // into a percentage and store it as object-position (e.g. "63% 40%").
+  const repositionRef = useRef(null);
+  const draggingRef = useRef(false);
+
+  const updatePositionFromEvent = (clientX, clientY) => {
+    const box = repositionRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * 100;
+    const y = ((clientY - rect.top) / rect.height) * 100;
+    setForm(f => ({ ...f, image_position: formatPosition(x, y) }));
+  };
+
+  const handleRepositionStart = (e) => {
+    draggingRef.current = true;
+    const point = e.touches ? e.touches[0] : e;
+    updatePositionFromEvent(point.clientX, point.clientY);
+  };
+  const handleRepositionMove = (e) => {
+    if (!draggingRef.current) return;
+    const point = e.touches ? e.touches[0] : e;
+    updatePositionFromEvent(point.clientX, point.clientY);
+  };
+  const handleRepositionEnd = () => { draggingRef.current = false; };
+
   const openAdd = () => { setEditBanner(null); setForm(emptyForm); setShowModal(true); };
   const openEdit = (b) => {
     setEditBanner(b);
-    setForm({ title: b.title, subtitle: b.subtitle || '', bg_class: b.bg_class || BG_OPTIONS[0].value, display_order: String(b.display_order || 0), image_url: b.image_url || '' });
+    setForm({
+      title: b.title || '',
+      subtitle: b.subtitle || '',
+      bg_class: b.bg_class || BG_OPTIONS[0].value,
+      display_order: String(b.display_order || 0),
+      image_url: b.image_url || '',
+      image_position: b.image_position || '50% 50%',
+    });
     setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.title.trim()) return;
+    if (!form.title.trim() && !form.image_url) return;
     setSaving(true);
     const method = editBanner ? 'PUT' : 'POST';
     const body = { ...form, display_order: parseInt(form.display_order) || 0 };
@@ -128,15 +174,22 @@ export default function AdminBanners() {
                 {/* Preview */}
                 {b.image_url
                   ? <div className="h-24 w-full relative overflow-hidden">
-                      <img src={b.image_url} alt={b.title} className="w-full h-full object-cover" />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent p-3 flex flex-col justify-end">
-                        <h3 className="text-sm font-black text-white leading-tight">{b.title}</h3>
-                        {b.subtitle && <p className="text-[10px] text-white/80 mt-0.5 line-clamp-1">{b.subtitle}</p>}
-                      </div>
+                      <img
+                        src={b.image_url}
+                        alt={b.title || 'Banner'}
+                        className="w-full h-full object-cover"
+                        style={{ objectPosition: b.image_position || '50% 50%' }}
+                      />
+                      {(b.title || b.subtitle) && (
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent p-3 flex flex-col justify-end">
+                          {b.title && <h3 className="text-sm font-black text-white leading-tight">{b.title}</h3>}
+                          {b.subtitle && <p className="text-[10px] text-white/80 mt-0.5 line-clamp-1">{b.subtitle}</p>}
+                        </div>
+                      )}
                     </div>
                   : <div className={'h-24 w-full p-4 flex flex-col justify-center text-white ' + (b.bg_class || 'bg-gradient-to-r from-orange-500 to-amber-600')}>
                       <span className="text-[9px] font-black tracking-widest bg-white/20 px-2 py-0.5 rounded w-fit mb-1">CAMPAIGN</span>
-                      <h3 className="text-sm font-black leading-tight">{b.title}</h3>
+                      {b.title && <h3 className="text-sm font-black leading-tight">{b.title}</h3>}
                       {b.subtitle && <p className="text-[10px] opacity-80 mt-0.5 line-clamp-1">{b.subtitle}</p>}
                     </div>}
 
@@ -175,15 +228,59 @@ export default function AdminBanners() {
               <button onClick={() => setShowModal(false)} className="text-gray-500 hover:text-white">{icons.close}</button>
             </div>
             <div className="p-6 space-y-4">
-              {/* Live preview */}
+              {/* Live preview — drag/click anywhere on the image to shift its
+                  focal point. A crosshair marks the current focus and a
+                  "Center" button resets it. */}
               {form.image_url
-                ? <div className="h-20 w-full rounded-xl relative overflow-hidden">
-                    <img src={form.image_url} alt="preview" className="w-full h-full object-cover" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent p-3 flex flex-col justify-end">
-                      <h3 className="text-sm font-black text-white leading-tight">{form.title || 'Banner Title'}</h3>
-                      {form.subtitle && <p className="text-[10px] text-white/80 mt-0.5">{form.subtitle}</p>}
+                ? <div>
+                    <div
+                      ref={repositionRef}
+                      onMouseDown={handleRepositionStart}
+                      onMouseMove={handleRepositionMove}
+                      onMouseUp={handleRepositionEnd}
+                      onMouseLeave={handleRepositionEnd}
+                      onTouchStart={handleRepositionStart}
+                      onTouchMove={handleRepositionMove}
+                      onTouchEnd={handleRepositionEnd}
+                      className="h-32 w-full rounded-xl relative overflow-hidden cursor-crosshair select-none"
+                    >
+                      <img
+                        src={form.image_url}
+                        alt="preview"
+                        draggable={false}
+                        className="w-full h-full object-cover pointer-events-none"
+                        style={{ objectPosition: form.image_position }}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent p-3 flex flex-col justify-end pointer-events-none">
+                        {form.title && <h3 className="text-sm font-black text-white leading-tight">{form.title}</h3>}
+                        {form.subtitle && <p className="text-[10px] text-white/80 mt-0.5">{form.subtitle}</p>}
+                      </div>
+                      {/* Crosshair marker at the current focal point */}
+                      {(() => {
+                        const { x, y } = parsePosition(form.image_position);
+                        return (
+                          <div
+                            className="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full border-2 border-white shadow-[0_0_0_2px_rgba(0,0,0,0.5)] pointer-events-none"
+                            style={{ left: x + '%', top: y + '%' }}
+                          />
+                        );
+                      })()}
+                      <button
+                        onClick={() => setForm(f => ({ ...f, image_url: '' }))}
+                        className="absolute top-2 right-2 bg-black/60 text-white rounded-lg px-2 py-0.5 text-[10px] font-bold hover:bg-black/80"
+                      >
+                        Remove
+                      </button>
                     </div>
-                    <button onClick={() => setForm(f => ({ ...f, image_url: '' }))} className="absolute top-2 right-2 bg-black/60 text-white rounded-lg px-2 py-0.5 text-[10px] font-bold hover:bg-black/80">Remove</button>
+                    <div className="flex items-center justify-between mt-1.5">
+                      <p className="text-[10px] text-gray-600">Click or drag on the image to reposition it.</p>
+                      <button
+                        onClick={() => setForm(f => ({ ...f, image_position: '50% 50%' }))}
+                        className="text-[10px] font-black text-orange-500 hover:text-orange-400"
+                      >
+                        Center
+                      </button>
+                    </div>
                   </div>
                 : <div className={'h-20 w-full rounded-xl p-4 flex flex-col justify-center text-white ' + (form.bg_class)}>
                     <h3 className="text-sm font-black leading-tight">{form.title || 'Banner Title'}</h3>
@@ -214,9 +311,9 @@ export default function AdminBanners() {
               </div>
 
               <div>
-                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Title *</label>
+                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Title (optional)</label>
                 <input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })}
-                  placeholder="e.g. JUNE PROMO — 20% OFF"
+                  placeholder="e.g. JUNE PROMO — 20% OFF — leave blank for image-only"
                   className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500" />
               </div>
 
@@ -245,7 +342,7 @@ export default function AdminBanners() {
 
               <div className="flex gap-3 pt-1">
                 <button onClick={() => setShowModal(false)} className="flex-1 bg-gray-800 text-gray-400 font-black text-sm py-3 rounded-xl">Cancel</button>
-                <button onClick={handleSave} disabled={saving || !form.title.trim()}
+                <button onClick={handleSave} disabled={saving || (!form.title.trim() && !form.image_url)}
                   className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black text-sm py-3 rounded-xl disabled:opacity-50 transition-colors">
                   {saving ? 'Saving...' : (editBanner ? 'Save Changes' : 'Create Banner')}
                 </button>
