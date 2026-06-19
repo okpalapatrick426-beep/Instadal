@@ -1,21 +1,26 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { checkAdmin } from '@/lib/checkAdmin';
+import { checkAdmin, scopeToZone } from '@/lib/checkAdmin';
 
 export async function GET() {
-  if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const admin = await checkAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data: orders, error } = await supabase
-    .from('orders')
-    .select(`*, order_slices ( id, status, subtotal, seen_at, items, delivery_mode, vendors ( id, name, phone ) )`)
-    .order('created_at', { ascending: false });
+  const { data: orders, error } = await scopeToZone(
+    supabase
+      .from('orders')
+      .select(`*, order_slices ( id, status, subtotal, seen_at, items, delivery_mode, vendors ( id, name, phone ) )`)
+      .order('created_at', { ascending: false }),
+    admin
+  );
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ orders });
 }
 
 export async function PATCH(req) {
-  if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const admin = await checkAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { orderId, status, action } = await req.json();
 
