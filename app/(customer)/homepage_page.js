@@ -112,8 +112,8 @@ export default function Home() {
       sessionStorage.setItem('instadal_splash_shown', '1');
       setShowSplash(true);
       setSplashReady(true);
-      setTimeout(() => setFadeSplash(true),  2600);
-      setTimeout(() => setShowSplash(false), 3100);
+      setTimeout(() => setFadeSplash(true),  4000);
+      setTimeout(() => setShowSplash(false), 4500);
     } else {
       // Already seen — skip splash immediately
       setShowSplash(false);
@@ -333,21 +333,58 @@ export default function Home() {
           Fades out via opacity transition before being unmounted.
           The homepage is fully rendered underneath — the overlay hides it.
 
-          BRAND PALETTE: black, yellow, white — matching the new logo, which
-          already has a black background, so the logo sits directly on the
-          splash background with no white card needed. Yellow is used for
-          the accent glow and loading dots, echoing the leaf/lamp detail in
-          the logo artwork itself.
+          BRAND PALETTE: black, orange, yellow, white — matching the logo,
+          which already has a black background, so the logo sits directly on
+          the splash background with no white card needed.
+
+          MOTION: a diagonal "speed streak" sweeps across on load (echoing
+          the motorbike mark / "in an instant" energy), the logo pops in
+          with a soft glow pulse, the tagline reveals letter-by-letter, and
+          a slim progress bar tracks the full splash duration so it never
+          feels like a dead pause.
       ────────────────────────────────────────────────────────────────────────── */}
       {showSplash && (
         <div
           className={
-            'fixed inset-0 z-[200] flex flex-col items-center justify-center ' +
+            'fixed inset-0 z-[200] flex flex-col items-center justify-center overflow-hidden ' +
             'transition-opacity duration-500 ' +
             (fadeSplash ? 'opacity-0 pointer-events-none' : 'opacity-100')
           }
           style={{ background: '#000000' }}
         >
+          <style>{`
+            @keyframes idSplashGlow {
+              0%   { opacity: 0; transform: scale(.82); filter: drop-shadow(0 0 0 rgba(251,146,60,0)); }
+              45%  { opacity: 1; transform: scale(1.06); filter: drop-shadow(0 0 38px rgba(251,146,60,.55)); }
+              65%  { transform: scale(.99); }
+              100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 22px rgba(251,146,60,.35)); }
+            }
+            @keyframes idSplashStreak {
+              0%   { transform: translateX(-130%) skewX(-12deg); opacity: 0; }
+              8%   { opacity: .9; }
+              45%  { opacity: .9; }
+              60%  { transform: translateX(160%) skewX(-12deg); opacity: 0; }
+              100% { transform: translateX(160%) skewX(-12deg); opacity: 0; }
+            }
+            @keyframes idSplashWord {
+              0%   { opacity: 0; transform: translateY(8px); }
+              100% { opacity: 1; transform: translateY(0); }
+            }
+            @keyframes idSplashBar {
+              0%   { width: 0%; }
+              100% { width: 100%; }
+            }
+            @keyframes idSplashPulse {
+              0%, 100% { opacity: .35; transform: scale(1); }
+              50%      { opacity: .9;  transform: scale(1.4); }
+            }
+            .id-splash-logo  { animation: idSplashGlow .9s cubic-bezier(.22,1,.36,1) both; }
+            .id-splash-streak{ animation: idSplashStreak 1.8s ease-out .15s both; }
+            .id-splash-word  { opacity: 0; animation: idSplashWord .5s ease-out forwards; }
+            .id-splash-bar   { animation: idSplashBar 4.4s linear forwards; }
+            .id-splash-dot   { animation: idSplashPulse 1.1s ease-in-out infinite; }
+          `}</style>
+
           {/* Decorative yellow glow blobs */}
           <div
             className="absolute top-0 right-0 w-72 h-72 rounded-full opacity-[0.08]"
@@ -364,25 +401,55 @@ export default function Home() {
             }}
           />
 
-          <div className="flex flex-col items-center gap-10 relative z-10">
-            {/* Logo sits directly on black — no card needed since the logo
-                artwork already has a black background built in */}
-            <img src="/logo.jpeg" alt="Instadal" className="w-64 h-auto object-contain" />
+          {/* Speed streak sweep — diagonal orange-to-yellow band of light */}
+          <div
+            className="id-splash-streak absolute top-0 left-0 h-full w-1/3"
+            style={{
+              background: 'linear-gradient(100deg, transparent 0%, rgba(251,146,60,.18) 45%, rgba(250,204,21,.28) 50%, rgba(251,146,60,.18) 55%, transparent 100%)',
+            }}
+          />
 
-            <div className="flex flex-col items-center gap-4">
-              <p className="text-white font-black text-sm tracking-widest uppercase opacity-90">
-                Fast. Fresh. Delivered.
+          <div className="flex flex-col items-center gap-9 relative z-10 px-6">
+            {/* Logo pops in with a brand-orange glow pulse */}
+            <img
+              src="/logo.jpeg"
+              alt="Instadal"
+              className="id-splash-logo w-60 sm:w-64 h-auto object-contain rounded-2xl"
+            />
+
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-white font-black text-base sm:text-lg tracking-tight text-center leading-tight">
+                <span className="id-splash-word" style={{ animationDelay: '.55s' }}>Whatever&nbsp;you&nbsp;need —</span>{' '}
+                <span
+                  className="id-splash-word text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-yellow-300"
+                  style={{ animationDelay: '.85s' }}
+                >
+                  in&nbsp;an&nbsp;instant.
+                </span>
               </p>
-              <div className="flex gap-2">
-                {[0, 180, 360].map(d => (
-                  <div
-                    key={d}
-                    className="w-2 h-2 rounded-full bg-yellow-400 animate-bounce"
-                    style={{ animationDelay: d + 'ms' }}
-                  />
-                ))}
-              </div>
+              <p
+                className="id-splash-word text-gray-400 font-bold text-[11px] tracking-widest uppercase"
+                style={{ animationDelay: '1.15s' }}
+              >
+                Food · Groceries · Pharmacy · More
+              </p>
             </div>
+
+            {/* Pulsing dots */}
+            <div className="flex gap-2.5">
+              {[0, 200, 400].map(d => (
+                <div
+                  key={d}
+                  className="id-splash-dot w-2 h-2 rounded-full bg-yellow-400"
+                  style={{ animationDelay: d + 'ms' }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Progress bar — fills over the full splash duration */}
+          <div className="absolute bottom-10 left-1/2 -translate-x-1/2 w-40 h-1 rounded-full bg-white/10 overflow-hidden">
+            <div className="id-splash-bar h-full rounded-full bg-gradient-to-r from-orange-500 to-yellow-400" />
           </div>
         </div>
       )}
@@ -395,10 +462,10 @@ export default function Home() {
 
         {/* Logo */}
         <div
-          className="cursor-pointer shrink-0"
+          className="cursor-pointer shrink-0 -my-2"
           onClick={() => { setSearchTerm(''); setSelectedCategory('All'); }}
         >
-          <img src="/logo.jpeg" alt="Instadal" className="h-16 w-auto object-contain" />
+          <img src="/logo.jpeg" alt="Instadal" className="h-24 w-auto object-contain" />
         </div>
 
         {/* City selector — shows GPS badge if auto-detected */}
@@ -496,13 +563,20 @@ export default function Home() {
               }
             >
               {b.image_url
-                ? <img src={b.image_url} alt={b.title} className="absolute inset-0 w-full h-full object-cover" />
+                ? <img
+                    src={b.image_url}
+                    alt={b.title || 'Instadal'}
+                    className="absolute inset-0 w-full h-full object-cover"
+                    style={{ objectPosition: b.image_position || '50% 50%' }}
+                  />
                 : <div className={'absolute inset-0 ' + (b.bg_class || 'bg-gradient-to-r from-orange-500 to-amber-600')} />
               }
-              <div className="relative z-10 px-6">
-                <p className="font-black text-lg leading-tight drop-shadow-sm">{b.title}</p>
-                <p className="text-xs mt-1 opacity-90 leading-snug">{b.subtitle}</p>
-              </div>
+              {(b.title || b.subtitle) && (
+                <div className="relative z-10 px-6">
+                  {b.title && <p className="font-black text-lg leading-tight drop-shadow-sm">{b.title}</p>}
+                  {b.subtitle && <p className="text-xs mt-1 opacity-90 leading-snug">{b.subtitle}</p>}
+                </div>
+              )}
             </div>
           ))}
           <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex gap-1.5 z-20">
