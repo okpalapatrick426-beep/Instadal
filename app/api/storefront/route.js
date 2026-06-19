@@ -2,24 +2,27 @@ import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// AUTO-CLOSE LOGIC
+// VENDOR STATUS LOGIC — open / closing_soon / closed
 //
-// A vendor is shown as OPEN on the storefront if:
-//   1. is_active = true (admin hasn't disabled them entirely), AND
-//   2. EITHER:
-//        a. manual_override = 'open'   → always shown open, ignore hours
-//        b. manual_override = 'closed' → always hidden, ignore hours
-//        c. manual_override is NULL    → check opens_at/closes_at against
-//                                          current time in Nigeria (WAT, UTC+1)
+// Previously, closed vendors were filtered out of the response entirely.
+// Now every vendor is returned with a `status` field so customers can SEE
+// closed stores (rather than them vanishing with no explanation) and Dal
+// can offer to schedule an order for when they reopen.
 //
-// Vendors that are closed (by hours or override) are filtered OUT of the
-// storefront response entirely — Dal and the homepage never see them, so
-// neither can recommend or display something unavailable right now.
+//   status: 'open'         — accepting orders normally right now
+//   status: 'closing_soon' — still technically open, but within the vendor's
+//                             last_order_minutes_before_close cutoff window,
+//                             so NEW orders are blocked even though the
+//                             store hasn't hit its closing time yet. This
+//                             gives the kitchen enough time to actually
+//                             finish and deliver before closing (#3).
+//   status: 'closed'       — outside operating hours or manually closed.
+//                             Still shown to the customer, just not orderable
+//                             right now — can be scheduled instead (#4).
 //
-// WHY SERVER-SIDE: time zone bugs are the #1 cause of "my store shows closed
-// but it's not" issues. Computing this once on the server, in one place,
-// using a fixed WAT offset (Nigeria does not observe DST) avoids each
-// client device's local clock/timezone causing inconsistent results.
+// `can_order_now` is a simple boolean derived from status, so frontend code
+// doesn't need to know the status strings to decide whether to allow
+// "Add to cart" vs. only "Schedule for later".
 // ─────────────────────────────────────────────────────────────────────────────
 
 function getNigeriaTimeString() {
@@ -34,18 +37,44 @@ function getNigeriaTimeString() {
   return hh + ':' + mm;
 }
 
-function isVendorOpen(vendor, currentTimeStr) {
-  if (vendor.manual_override === 'open')   return true;
-  if (vendor.manual_override === 'closed') return false;
+// Converts "HH:MM" into minutes-since-midnight for easy arithmetic
+function timeStrToMinutes(t) {
+  const parts = t.split(':');
+  const h = parseInt(parts[0], 10) || 0;
+  const m = parseInt(parts[1], 10) || 0;
+  return h * 60 + m;
+}
+
+function getVendorStatus(vendor, currentTimeStr) {
+  if (vendor.manual_override === 'open')   return 'open';
+  if (vendor.manual_override === 'closed') return 'closed';
 
   const opens  = vendor.opens_at  || '08:00';
   const closes = vendor.closes_at || '21:00';
+  const cutoffMinutes = (vendor.last_order_minutes_before_close !== null && vendor.last_order_minutes_before_close !== undefined)
+    ? vendor.last_order_minutes_before_close
+    : 15;
 
-  // Handle overnight hours (e.g. opens 18:00, closes 02:00 next day)
-  if (closes < opens) {
-    return currentTimeStr >= opens || currentTimeStr < closes;
+  const nowM    = timeStrToMinutes(currentTimeStr);
+  const opensM  = timeStrToMinutes(opens);
+  let   closesM = timeStrToMinutes(closes);
+  let   nowAdj  = nowM;
+
+  // Handle overnight hours (e.g. opens 18:00, closes 02:00 next day) by
+  // shifting everything into a continuous 0-2880 minute range so simple
+  // comparisons work without special-casing the midnight wraparound.
+  if (closesM < opensM) {
+    closesM += 24 * 60;
+    if (nowAdj < opensM) nowAdj += 24 * 60;
   }
-  return currentTimeStr >= opens && currentTimeStr < closes;
+
+  const isWithinHours = nowAdj >= opensM && nowAdj < closesM;
+  if (!isWithinHours) return 'closed';
+
+  const cutoffM = closesM - cutoffMinutes;
+  if (nowAdj >= cutoffM) return 'closing_soon';
+
+  return 'open';
 }
 
 // GET /api/storefront?city=Port+Harcourt
@@ -62,12 +91,13 @@ export async function GET(req) {
 
   const nationwide = nationwideSetting && nationwideSetting.value === 'true';
 
-  // Build vendor query — now also pulling hours + override columns
+  // Build vendor query — now also pulling hours + override + cutoff columns
   let vendorQuery = supabase
     .from('vendors')
     .select(
       'id, name, category, city, zone, prep_time_minutes, logo_url, description, ' +
-      'delivery_mode, latitude, longitude, opens_at, closes_at, manual_override'
+      'delivery_mode, latitude, longitude, opens_at, closes_at, manual_override, ' +
+      'last_order_minutes_before_close'
     )
     .eq('is_active', true)
     .order('name');
@@ -82,19 +112,30 @@ export async function GET(req) {
     { data: settings },
   ] = await Promise.all([
     vendorQuery,
-    supabase.from('banners').select('id, title, subtitle, bg_class, image_url, image_position').eq('is_active', true).order('display_order'),
+    supabase.from('banners').select('id, title, subtitle, bg_class, image_url').eq('is_active', true).order('display_order'),
     supabase.from('app_settings').select('key, value').in('key', ['categories', 'cities']),
   ]);
 
   const allVendors = vendors || [];
 
-  // ── Filter to only currently-open vendors ──────────────────────────────────
+  // ── Attach status to every vendor instead of filtering anything out ─────────
   const currentTimeStr = getNigeriaTimeString();
-  const vendorList = allVendors.filter(v => isVendorOpen(v, currentTimeStr));
+  const vendorsWithStatus = allVendors.map(v => {
+    const status = getVendorStatus(v, currentTimeStr);
+    return {
+      ...v,
+      status,
+      can_order_now: status === 'open',
+    };
+  });
+
+  const openCount        = vendorsWithStatus.filter(v => v.status === 'open').length;
+  const closingSoonCount = vendorsWithStatus.filter(v => v.status === 'closing_soon').length;
+  const closedCount      = vendorsWithStatus.filter(v => v.status === 'closed').length;
 
   let productsByVendor = {};
-  if (vendorList.length > 0) {
-    const vendorIds = vendorList.map(v => v.id);
+  if (vendorsWithStatus.length > 0) {
+    const vendorIds = vendorsWithStatus.map(v => v.id);
 
     const { data: products } = await supabase
       .from('products')
@@ -115,7 +156,7 @@ export async function GET(req) {
     });
   }
 
-  const vendorsWithProducts = vendorList.map(v => ({
+  const vendorsWithProducts = vendorsWithStatus.map(v => ({
     ...v,
     products: productsByVendor[v.id] || [],
   }));
@@ -134,7 +175,9 @@ export async function GET(req) {
     categories: categories.length > 0 ? categories : ['Restaurants', 'Supermarkets', 'Malls & Retail', 'Pharmacy'],
     cities:     cities.length > 0 ? cities : ['Port Harcourt'],
     nationwide,
-    // How many vendors in this city/zone are closed right now (for UI messaging)
-    closedCount: allVendors.length - vendorList.length,
+    // Counts by status — used for homepage messaging and Dal's awareness
+    openCount,
+    closingSoonCount,
+    closedCount,
   });
 }
