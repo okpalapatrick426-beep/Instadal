@@ -82,7 +82,7 @@ export async function GET(req) {
     { data: settings },
   ] = await Promise.all([
     vendorQuery,
-    supabase.from('banners').select('id, title, subtitle, bg_class, image_url').eq('is_active', true).order('display_order'),
+    supabase.from('banners').select('id, title, subtitle, bg_class, image_url, image_position').eq('is_active', true).order('display_order'),
     supabase.from('app_settings').select('key, value').in('key', ['categories', 'cities']),
   ]);
 
