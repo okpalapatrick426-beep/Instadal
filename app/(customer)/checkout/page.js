@@ -87,6 +87,8 @@ export default function CheckoutPage() {
   const [distanceKm,     setDistanceKm]     = useState(null);
   const [feeSettings,    setFeeSettings]    = useState({ base: '700', baseKm: '3', perKm: '100' });
   const [feeEstimated,   setFeeEstimated]   = useState(false); // true when no GPS, fee is estimate
+  const [scheduledFor,   setScheduledFor]   = useState(null);  // ISO string if this is a scheduled order
+  const [scheduledVendorName, setScheduledVendorName] = useState(null);
 
   // ── Load saved data on mount ─────────────────────────────────────────────────
   useEffect(() => {
@@ -104,6 +106,14 @@ export default function CheckoutPage() {
       localStorage.setItem('instadal_nickname', saved);
     }
     setNickname(saved);
+
+    // Load scheduled order details if set via the homepage schedule modal
+    const savedSchedule = localStorage.getItem('instadal_scheduled_for');
+    const savedVendor   = localStorage.getItem('instadal_scheduled_vendor');
+    if (savedSchedule) {
+      setScheduledFor(savedSchedule);
+      setScheduledVendorName(savedVendor || null);
+    }
 
     // ── Fee settings from PUBLIC endpoint ────────────────────────────────────
     // Previously called /api/admin/settings which is auth-gated (401 for customers).
@@ -232,8 +242,7 @@ export default function CheckoutPage() {
           deliveryAddress: form.address,
           city,
           cartItems:       groupedCart,
-          nickname,
-          vendorIds:       uniqueVendorIds,
+          scheduledFor:    scheduledFor || null,
         }),
       });
 
@@ -253,7 +262,11 @@ export default function CheckoutPage() {
           total,
           nickname,
           vendorIds:       uniqueVendorIds,
+          scheduledFor:    scheduledFor || null,
         }));
+        // Clear the scheduled order flag now that it's been captured
+        localStorage.removeItem('instadal_scheduled_for');
+        localStorage.removeItem('instadal_scheduled_vendor');
         window.location.href = data.data.authorization_url;
       } else {
         alert('Payment initiation failed: ' + (data.message || 'Check your API keys'));
@@ -531,6 +544,44 @@ export default function CheckoutPage() {
           </div>
         )}
 
+        {/* Scheduled order notice */}
+        {groupedCart.length > 0 && scheduledFor && (
+          <div className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <span className="text-blue-500 text-base mt-0.5">⏰</span>
+                <div>
+                  <p className="text-xs font-black text-blue-800">Scheduled Delivery</p>
+                  <p className="text-[10px] text-blue-600 mt-0.5">
+                    {scheduledVendorName ? scheduledVendorName + ' · ' : ''}
+                    {new Date(scheduledFor).toLocaleString('en-NG', {
+                      weekday: 'short',
+                      month:   'short',
+                      day:     'numeric',
+                      hour:    '2-digit',
+                      minute:  '2-digit',
+                    })}
+                  </p>
+                  <p className="text-[10px] text-blue-500 mt-1">
+                    Your order will be placed now and sent to the vendor closer to your scheduled time.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setScheduledFor(null);
+                  setScheduledVendorName(null);
+                  localStorage.removeItem('instadal_scheduled_for');
+                  localStorage.removeItem('instadal_scheduled_vendor');
+                }}
+                className="text-blue-300 hover:text-blue-500 font-black text-sm shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Pay button */}
         {groupedCart.length > 0 && (
           <button
@@ -546,6 +597,8 @@ export default function CheckoutPage() {
                 </svg>
                 Processing…
               </>
+            ) : scheduledFor ? (
+              <>Schedule & Pay ₦{total.toLocaleString()} →</>
             ) : (
               <>Pay ₦{total.toLocaleString()} →</>
             )}
