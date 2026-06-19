@@ -83,6 +83,7 @@ export async function POST(req) {
 
     if (!existing && metadata) {
       const orderCode = generateOrderCode();
+      const scheduledForTs = metadata.scheduled_for ? new Date(metadata.scheduled_for).toISOString() : null;
 
       const { data: newOrder, error } = await supabase
         .from('orders')
@@ -99,6 +100,9 @@ export async function POST(req) {
           order_code:         orderCode,
           nickname:           metadata.nickname          || null,
           vendor_ids:         metadata.vendor_ids        || [],
+          is_scheduled:       !!(scheduledForTs),
+          scheduled_for:      scheduledForTs,
+          scheduled_status:   scheduledForTs ? 'waiting' : null,
         })
         .select()
         .single();
