@@ -31,6 +31,7 @@ export default function MerchantSettings() {
     prep_time_minutes: 30, description: '',
     bank_name: '', account_number: '', account_name: '',
     opens_at: '08:00', closes_at: '21:00', manual_override: null,
+    last_order_minutes_before_close: 15,
   });
   const [cityReadOnly, setCityReadOnly] = useState(''); // Fix 8: display only
   const [savingProfile, setSavingProfile] = useState(false);
@@ -59,6 +60,7 @@ export default function MerchantSettings() {
           opens_at:          v.opens_at          || '08:00',
           closes_at:         v.closes_at         || '21:00',
           manual_override:   v.manual_override   || null,
+          last_order_minutes_before_close: (v.last_order_minutes_before_close !== null && v.last_order_minutes_before_close !== undefined) ? v.last_order_minutes_before_close : 15,
         });
         setCityReadOnly(v.city || '');
         setLogoUrl(v.logo_url || '');
@@ -225,6 +227,22 @@ export default function MerchantSettings() {
                   className={inputClass}
                 />
               </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>Stop Accepting Orders (minutes before closing)</label>
+              <input
+                type="number"
+                min="0"
+                max="120"
+                step="5"
+                value={profile.last_order_minutes_before_close}
+                onChange={e => setProfile({ ...profile, last_order_minutes_before_close: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                className={inputClass}
+              />
+              <p className="text-[10px] text-gray-500 mt-1">
+                Example: if you close at 9:00 PM and set this to 15, customers can&apos;t place new orders after 8:45 PM — even though your store still shows as open until 9:00. This gives your kitchen and rider enough time to actually finish the order before closing.
+              </p>
             </div>
 
             <div>
