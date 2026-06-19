@@ -41,6 +41,7 @@ export async function POST(req) {
     items, subtotal, deliveryFee, total,
     nickname,
     vendorIds,
+    scheduledFor,
   } = await req.json();
 
   if (!reference) return NextResponse.json({ error: 'No reference' }, { status: 400 });
@@ -60,7 +61,7 @@ export async function POST(req) {
   });
   const paystackData = await paystackRes.json();
 
-  if (!paystackData.status || paystackData.data?.status !== 'success') {
+  if (!paystackData.status || !paystackData.data || paystackData.data.status !== 'success') {
     return NextResponse.json({ error: 'Payment not verified' }, { status: 402 });
   }
 
@@ -76,6 +77,9 @@ export async function POST(req) {
 
   const pendingOrder = { customer_name: customerName, customer_phone: customerPhone, delivery_address: deliveryAddress, total_amount: total, order_code: orderCode, items: items || [] };
   const whatsappMessage = buildWhatsAppMessage(pendingOrder);
+
+  const isScheduled    = !!(scheduledFor);
+  const scheduledForTs = scheduledFor ? new Date(scheduledFor).toISOString() : null;
 
   const { data: order, error } = await supabase
     .from('orders')
@@ -93,6 +97,9 @@ export async function POST(req) {
       nickname:                 nickname || null,
       vendor_ids:               vendorIds || [],
       pending_whatsapp_message: whatsappMessage,
+      is_scheduled:             isScheduled,
+      scheduled_for:            scheduledForTs,
+      scheduled_status:         isScheduled ? 'waiting' : null,
     })
     .select()
     .single();
