@@ -19,7 +19,7 @@ export async function GET() {
     .select(
       'id, name, email, phone, category, city, zone, prep_time_minutes, bank_name, ' +
       'account_number, account_name, description, payout_percentage, ' +
-      'opens_at, closes_at, manual_override'
+      'opens_at, closes_at, manual_override, last_order_minutes_before_close'
     )
     .eq('id', vendorId)
     .single();
@@ -41,7 +41,7 @@ export async function PUT(req) {
   // Explicitly list allowed fields — city is excluded on purpose
   const {
     name, phone, category, prep_time_minutes, bank_name, account_number, account_name,
-    description, logo_url, opens_at, closes_at, manual_override,
+    description, logo_url, opens_at, closes_at, manual_override, last_order_minutes_before_close,
   } = body;
 
   // Block city change attempt even if someone sends it directly
@@ -66,6 +66,14 @@ export async function PUT(req) {
     return NextResponse.json({ error: 'Invalid closing time format' }, { status: 400 });
   }
 
+  // Validate cutoff window if provided — must be a sane non-negative number
+  if (last_order_minutes_before_close !== undefined && last_order_minutes_before_close !== null) {
+    const cutoffNum = Number(last_order_minutes_before_close);
+    if (!Number.isFinite(cutoffNum) || cutoffNum < 0 || cutoffNum > 180) {
+      return NextResponse.json({ error: 'Cutoff window must be between 0 and 180 minutes' }, { status: 400 });
+    }
+  }
+
   const updates = {
     name,
     phone,
@@ -81,6 +89,7 @@ export async function PUT(req) {
   if (opens_at !== undefined)        updates.opens_at        = opens_at;
   if (closes_at !== undefined)       updates.closes_at       = closes_at;
   if (manual_override !== undefined) updates.manual_override = manual_override;
+  if (last_order_minutes_before_close !== undefined) updates.last_order_minutes_before_close = parseInt(last_order_minutes_before_close, 10) || 0;
 
   const { error } = await supabase
     .from('vendors')
