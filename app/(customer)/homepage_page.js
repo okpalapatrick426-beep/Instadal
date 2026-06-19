@@ -92,6 +92,10 @@ export default function Home() {
   // ── Content ─────────────────────────────────────────────────────────────────
   const [vendors,          setVendors]          = useState([]);
   const [closedCount,      setClosedCount]      = useState(0);
+  const [openCount,        setOpenCount]        = useState(0);
+  const [closingSoonCount, setClosingSoonCount] = useState(0);
+  const [scheduleModal,    setScheduleModal]    = useState(false);
+  const [scheduleVendor,   setScheduleVendor]   = useState(null);
   const [banners,          setBanners]          = useState(DEFAULT_BANNERS);
   const [loading,          setLoading]          = useState(true);
   const [searchTerm,       setSearchTerm]       = useState('');
@@ -112,8 +116,8 @@ export default function Home() {
       sessionStorage.setItem('instadal_splash_shown', '1');
       setShowSplash(true);
       setSplashReady(true);
-      setTimeout(() => setFadeSplash(true),  4000);
-      setTimeout(() => setShowSplash(false), 4500);
+      setTimeout(() => setFadeSplash(true),  2600);
+      setTimeout(() => setShowSplash(false), 3100);
     } else {
       // Already seen — skip splash immediately
       setShowSplash(false);
@@ -262,17 +266,28 @@ export default function Home() {
         if (d.banners && d.banners.length > 0) setBanners(d.banners);
         if (d.categories && d.categories.length > 0) setAPIcategories(['All', ...d.categories]);
         if (d.cities     && d.cities.length     > 0) setAPIcities(d.cities);
-        // closedCount tells Dal WHY the vendor list might be empty —
-        // "0 vendors, 4 closed right now" is a very different message than
-        // "0 vendors, 0 registered here at all" and Dal should say so.
+        // Status counts tell Dal and the UI WHY the orderable list might be
+        // small or empty — "4 closed right now, 0 open" is very different
+        // from "0 vendors registered here at all".
         setClosedCount(typeof d.closedCount === 'number' ? d.closedCount : 0);
+        setOpenCount(typeof d.openCount === 'number' ? d.openCount : 0);
+        setClosingSoonCount(typeof d.closingSoonCount === 'number' ? d.closingSoonCount : 0);
         setLoading(false);
       })
       .catch(() => setLoading(false));
   }, [selectedCity, cityReady]);
 
   // ── ADD TO CART ──────────────────────────────────────────────────────────────
+  // Guards against adding items from a vendor that's closed or past its
+  // last-order cutoff — closed vendors are now SHOWN (not hidden) so
+  // customers understand why ordering is unavailable, rather than the
+  // store silently vanishing from the list.
   const addItem = (item, vendor) => {
+    if (vendor.can_order_now === false) {
+      setScheduleVendor(vendor);
+      setScheduleModal(true);
+      return;
+    }
     addToCart({
       ...item,
       vendorId:  vendor.id,
@@ -333,58 +348,21 @@ export default function Home() {
           Fades out via opacity transition before being unmounted.
           The homepage is fully rendered underneath — the overlay hides it.
 
-          BRAND PALETTE: black, orange, yellow, white — matching the logo,
-          which already has a black background, so the logo sits directly on
-          the splash background with no white card needed.
-
-          MOTION: a diagonal "speed streak" sweeps across on load (echoing
-          the motorbike mark / "in an instant" energy), the logo pops in
-          with a soft glow pulse, the tagline reveals letter-by-letter, and
-          a slim progress bar tracks the full splash duration so it never
-          feels like a dead pause.
+          BRAND PALETTE: black, yellow, white — matching the new logo, which
+          already has a black background, so the logo sits directly on the
+          splash background with no white card needed. Yellow is used for
+          the accent glow and loading dots, echoing the leaf/lamp detail in
+          the logo artwork itself.
       ────────────────────────────────────────────────────────────────────────── */}
       {showSplash && (
         <div
           className={
-            'fixed inset-0 z-[200] flex flex-col items-center justify-center overflow-hidden ' +
+            'fixed inset-0 z-[200] flex flex-col items-center justify-center ' +
             'transition-opacity duration-500 ' +
             (fadeSplash ? 'opacity-0 pointer-events-none' : 'opacity-100')
           }
           style={{ background: '#000000' }}
         >
-          <style>{`
-            @keyframes idSplashGlow {
-              0%   { opacity: 0; transform: scale(.82); filter: drop-shadow(0 0 0 rgba(251,146,60,0)); }
-              45%  { opacity: 1; transform: scale(1.06); filter: drop-shadow(0 0 38px rgba(251,146,60,.55)); }
-              65%  { transform: scale(.99); }
-              100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 22px rgba(251,146,60,.35)); }
-            }
-            @keyframes idSplashStreak {
-              0%   { transform: translateX(-130%) skewX(-12deg); opacity: 0; }
-              8%   { opacity: .9; }
-              45%  { opacity: .9; }
-              60%  { transform: translateX(160%) skewX(-12deg); opacity: 0; }
-              100% { transform: translateX(160%) skewX(-12deg); opacity: 0; }
-            }
-            @keyframes idSplashWord {
-              0%   { opacity: 0; transform: translateY(8px); }
-              100% { opacity: 1; transform: translateY(0); }
-            }
-            @keyframes idSplashBar {
-              0%   { width: 0%; }
-              100% { width: 100%; }
-            }
-            @keyframes idSplashPulse {
-              0%, 100% { opacity: .35; transform: scale(1); }
-              50%      { opacity: .9;  transform: scale(1.4); }
-            }
-            .id-splash-logo  { animation: idSplashGlow .9s cubic-bezier(.22,1,.36,1) both; }
-            .id-splash-streak{ animation: idSplashStreak 1.8s ease-out .15s both; }
-            .id-splash-word  { opacity: 0; animation: idSplashWord .5s ease-out forwards; }
-            .id-splash-bar   { animation: idSplashBar 4.4s linear forwards; }
-            .id-splash-dot   { animation: idSplashPulse 1.1s ease-in-out infinite; }
-          `}</style>
-
           {/* Decorative yellow glow blobs */}
           <div
             className="absolute top-0 right-0 w-72 h-72 rounded-full opacity-[0.08]"
@@ -401,55 +379,25 @@ export default function Home() {
             }}
           />
 
-          {/* Speed streak sweep — diagonal orange-to-yellow band of light */}
-          <div
-            className="id-splash-streak absolute top-0 left-0 h-full w-1/3"
-            style={{
-              background: 'linear-gradient(100deg, transparent 0%, rgba(251,146,60,.18) 45%, rgba(250,204,21,.28) 50%, rgba(251,146,60,.18) 55%, transparent 100%)',
-            }}
-          />
+          <div className="flex flex-col items-center gap-10 relative z-10">
+            {/* Logo sits directly on black — no card needed since the logo
+                artwork already has a black background built in */}
+            <img src="/logo.jpeg" alt="Instadal" className="w-64 h-auto object-contain" />
 
-          <div className="flex flex-col items-center gap-9 relative z-10 px-6">
-            {/* Logo pops in with a brand-orange glow pulse */}
-            <img
-              src="/logo.jpeg"
-              alt="Instadal"
-              className="id-splash-logo w-60 sm:w-64 h-auto object-contain rounded-2xl"
-            />
-
-            <div className="flex flex-col items-center gap-3">
-              <p className="text-white font-black text-base sm:text-lg tracking-tight text-center leading-tight">
-                <span className="id-splash-word" style={{ animationDelay: '.55s' }}>Whatever&nbsp;you&nbsp;need —</span>{' '}
-                <span
-                  className="id-splash-word text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-yellow-300"
-                  style={{ animationDelay: '.85s' }}
-                >
-                  in&nbsp;an&nbsp;instant.
-                </span>
+            <div className="flex flex-col items-center gap-4">
+              <p className="text-white font-black text-sm tracking-widest uppercase opacity-90">
+                Fast. Fresh. Delivered.
               </p>
-              <p
-                className="id-splash-word text-gray-400 font-bold text-[11px] tracking-widest uppercase"
-                style={{ animationDelay: '1.15s' }}
-              >
-                Food · Groceries · Pharmacy · More
-              </p>
+              <div className="flex gap-2">
+                {[0, 180, 360].map(d => (
+                  <div
+                    key={d}
+                    className="w-2 h-2 rounded-full bg-yellow-400 animate-bounce"
+                    style={{ animationDelay: d + 'ms' }}
+                  />
+                ))}
+              </div>
             </div>
-
-            {/* Pulsing dots */}
-            <div className="flex gap-2.5">
-              {[0, 200, 400].map(d => (
-                <div
-                  key={d}
-                  className="id-splash-dot w-2 h-2 rounded-full bg-yellow-400"
-                  style={{ animationDelay: d + 'ms' }}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Progress bar — fills over the full splash duration */}
-          <div className="absolute bottom-10 left-1/2 -translate-x-1/2 w-40 h-1 rounded-full bg-white/10 overflow-hidden">
-            <div className="id-splash-bar h-full rounded-full bg-gradient-to-r from-orange-500 to-yellow-400" />
           </div>
         </div>
       )}
@@ -462,10 +410,10 @@ export default function Home() {
 
         {/* Logo */}
         <div
-          className="cursor-pointer shrink-0 -my-2"
+          className="cursor-pointer shrink-0"
           onClick={() => { setSearchTerm(''); setSelectedCategory('All'); }}
         >
-          <img src="/logo.jpeg" alt="Instadal" className="h-24 w-auto object-contain" />
+          <img src="/logo.jpeg" alt="Instadal" className="h-16 w-auto object-contain" />
         </div>
 
         {/* City selector — shows GPS badge if auto-detected */}
@@ -563,20 +511,13 @@ export default function Home() {
               }
             >
               {b.image_url
-                ? <img
-                    src={b.image_url}
-                    alt={b.title || 'Instadal'}
-                    className="absolute inset-0 w-full h-full object-cover"
-                    style={{ objectPosition: b.image_position || '50% 50%' }}
-                  />
+                ? <img src={b.image_url} alt={b.title} className="absolute inset-0 w-full h-full object-cover" />
                 : <div className={'absolute inset-0 ' + (b.bg_class || 'bg-gradient-to-r from-orange-500 to-amber-600')} />
               }
-              {(b.title || b.subtitle) && (
-                <div className="relative z-10 px-6">
-                  {b.title && <p className="font-black text-lg leading-tight drop-shadow-sm">{b.title}</p>}
-                  {b.subtitle && <p className="text-xs mt-1 opacity-90 leading-snug">{b.subtitle}</p>}
-                </div>
-              )}
+              <div className="relative z-10 px-6">
+                <p className="font-black text-lg leading-tight drop-shadow-sm">{b.title}</p>
+                <p className="text-xs mt-1 opacity-90 leading-snug">{b.subtitle}</p>
+              </div>
             </div>
           ))}
           <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex gap-1.5 z-20">
@@ -708,7 +649,9 @@ export default function Home() {
             ) : filteredVendors.length === 0 ? (
               <div className="text-center py-12">
                 <p className="text-gray-400 text-xs font-bold">
-                  No active vendors in {selectedCity} yet.
+                  {closedCount + closingSoonCount > 0
+                    ? `${closedCount + closingSoonCount} vendor${closedCount + closingSoonCount === 1 ? '' : 's'} in ${selectedCity} ${closedCount + closingSoonCount === 1 ? 'is' : 'are'} closed right now.`
+                    : `No vendors registered in ${selectedCity} yet.`}
                 </p>
                 <p className="text-gray-300 text-xs mt-1">Try switching your delivery zone.</p>
                 <button
@@ -720,57 +663,154 @@ export default function Home() {
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-5">
-                {filteredVendors.map(v => (
-                  <div
-                    key={v.id}
-                    onClick={() => router.push('/store/' + v.id)}
-                    className="bg-white border border-gray-100 rounded-3xl overflow-hidden cursor-pointer hover:border-orange-200 transition-colors group"
-                  >
-                    <div className="h-40 w-full overflow-hidden bg-gray-50 relative">
-                      {v.logo_url
-                        ? <img
-                            src={v.logo_url}
-                            alt={v.name}
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
-                        : <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50">
-                            <svg width="48" height="48" fill="none" stroke="#fdba74"
-                              strokeWidth="1" viewBox="0 0 24 24">
-                              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-                              <polyline points="9 22 9 12 15 12 15 22"/>
-                            </svg>
-                          </div>
+                {filteredVendors.map(v => {
+                  const isClosed      = v.status === 'closed';
+                  const isClosingSoon = v.status === 'closing_soon';
+                  return (
+                    <div
+                      key={v.id}
+                      onClick={() => {
+                        if (isClosed) {
+                          setScheduleVendor(v);
+                          setScheduleModal(true);
+                        } else {
+                          router.push('/store/' + v.id);
+                        }
+                      }}
+                      className={
+                        'bg-white border rounded-3xl overflow-hidden cursor-pointer transition-colors group ' +
+                        (isClosed ? 'border-gray-100 opacity-60' : 'border-gray-100 hover:border-orange-200')
                       }
-                      <div className="absolute top-3 right-3">
-                        <span className="text-[9px] font-black bg-white/90 text-gray-900 px-2.5 py-1 rounded-full">
-                          {v.products.length} items
-                        </span>
+                    >
+                      <div className="h-40 w-full overflow-hidden bg-gray-50 relative">
+                        {v.logo_url
+                          ? <img
+                              src={v.logo_url}
+                              alt={v.name}
+                              className={'w-full h-full object-cover ' + (isClosed ? 'grayscale' : '')}
+                              loading="lazy"
+                            />
+                          : <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50">
+                              <svg width="48" height="48" fill="none" stroke="#fdba74"
+                                strokeWidth="1" viewBox="0 0 24 24">
+                                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                                <polyline points="9 22 9 12 15 12 15 22"/>
+                              </svg>
+                            </div>
+                        }
+                        <div className="absolute top-3 right-3 flex gap-1.5">
+                          {isClosed && (
+                            <span className="text-[9px] font-black bg-gray-900/90 text-white px-2.5 py-1 rounded-full">
+                              Closed
+                            </span>
+                          )}
+                          {isClosingSoon && (
+                            <span className="text-[9px] font-black bg-amber-500/90 text-white px-2.5 py-1 rounded-full">
+                              Closing Soon
+                            </span>
+                          )}
+                          <span className="text-[9px] font-black bg-white/90 text-gray-900 px-2.5 py-1 rounded-full">
+                            {v.products.length} items
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-4 flex justify-between items-center">
+                        <div>
+                          <h4 className="font-black text-gray-950 text-sm tracking-tight">{v.name}</h4>
+                          <p className="text-xs text-gray-400 font-bold">
+                            {v.category} · {v.prep_time_minutes || 30}–{(v.prep_time_minutes || 30) + 15} min
+                          </p>
+                          {isClosed ? (
+                            <p className="text-[10px] text-gray-400 mt-0.5">
+                              Opens {v.opens_at || '8:00 AM'} · Tap to schedule an order
+                            </p>
+                          ) : isClosingSoon ? (
+                            <p className="text-[10px] text-amber-600 font-bold mt-0.5">
+                              Last orders closing soon
+                            </p>
+                          ) : v.description ? (
+                            <p className="text-[10px] text-gray-400 mt-0.5 line-clamp-1">{v.description}</p>
+                          ) : null}
+                        </div>
+                        <div className={
+                          'w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ' +
+                          (isClosed ? 'bg-gray-100 text-gray-500' : 'bg-orange-50 text-orange-600')
+                        }>
+                          {isClosed ? '⏰' : '→'}
+                        </div>
                       </div>
                     </div>
-                    <div className="p-4 flex justify-between items-center">
-                      <div>
-                        <h4 className="font-black text-gray-950 text-sm tracking-tight">{v.name}</h4>
-                        <p className="text-xs text-gray-400 font-bold">
-                          {v.category} · {v.prep_time_minutes || 30}–{(v.prep_time_minutes || 30) + 15} min
-                        </p>
-                        {v.description && (
-                          <p className="text-[10px] text-gray-400 mt-0.5 line-clamp-1">{v.description}</p>
-                        )}
-                      </div>
-                      <div className="w-7 h-7 rounded-full bg-orange-50 text-orange-600 flex items-center justify-center text-xs font-black">
-                        &rarr;
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         )}
       </main>
 
-      {/* ── CITY MODAL ────────────────────────────────────────────────────────── */}
+      {/* ── SCHEDULE ORDER MODAL ──────────────────────────────────────────────────
+          Shown when a customer taps a closed vendor (or a vendor in its
+          closing_soon cutoff window). Instead of leaving them stuck, this
+          lets them pick a delivery time and proceeds to that vendor's store
+          page — they can still browse and add items, but checkout will
+          show their requested time and the order is flagged as scheduled
+          rather than rejected outright.
+      ────────────────────────────────────────────────────────────────────────── */}
+      {scheduleModal && scheduleVendor && (
+        <div className="fixed inset-0 bg-gray-950/60 z-50 flex items-end sm:items-center justify-center backdrop-blur-sm">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-6 shadow-xl">
+            <div className="flex justify-between items-start mb-1">
+              <div>
+                <h3 className="font-black text-base text-gray-900">{scheduleVendor.name} is closed</h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  Opens {scheduleVendor.opens_at || '8:00 AM'} · Schedule your order for when they&apos;re back
+                </p>
+              </div>
+              <button
+                onClick={() => { setScheduleModal(false); setScheduleVendor(null); }}
+                className="text-2xl text-gray-400 leading-none hover:text-gray-700 shrink-0"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-3">
+              <div>
+                <label className="text-[10px] font-black text-gray-500 uppercase tracking-wider mb-1.5 block">
+                  I want my order delivered by
+                </label>
+                <input
+                  type="datetime-local"
+                  id="schedule-datetime-input"
+                  min={new Date(Date.now() + 15 * 60000).toISOString().slice(0, 16)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-orange-300"
+                />
+              </div>
+
+              <button
+                onClick={() => {
+                  const input = document.getElementById('schedule-datetime-input');
+                  const val = input ? input.value : '';
+                  if (!val) return;
+                  localStorage.setItem('instadal_scheduled_for', new Date(val).toISOString());
+                  localStorage.setItem('instadal_scheduled_vendor', scheduleVendor.name);
+                  setScheduleModal(false);
+                  setScheduleVendor(null);
+                  router.push('/store/' + scheduleVendor.id);
+                }}
+                className="w-full bg-orange-600 hover:bg-orange-500 text-white font-black text-sm py-3 rounded-2xl transition-colors"
+              >
+                Browse Menu & Schedule →
+              </button>
+
+              <p className="text-[10px] text-gray-400 text-center leading-relaxed">
+                You can still browse {scheduleVendor.name}&apos;s full menu now. Your order won&apos;t be sent to the vendor until closer to your scheduled time.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {locationModal && (
         <div className="fixed inset-0 bg-gray-950/60 z-50 flex items-end sm:items-center justify-center backdrop-blur-sm">
           <div className="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-6 shadow-xl max-h-[85vh] overflow-y-auto">
