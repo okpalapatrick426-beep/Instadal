@@ -33,6 +33,12 @@ export async function POST(req) {
     if (!name) { errors.push('Row ' + (i + 1) + ': name is required'); return; }
     if (isNaN(price) || price <= 0) { errors.push('Row ' + (i + 1) + ': price must be a positive number'); return; }
 
+    // A CSV row that includes a stock number is an explicit signal the
+    // vendor wants this item tracked — leaving the column blank keeps the
+    // product unlimited, same as the manual "Add Product" form.
+    const hasQty = p.stock_quantity !== undefined && String(p.stock_quantity).trim() !== '';
+    const qty = hasQty ? Math.max(0, parseInt(p.stock_quantity) || 0) : null;
+
     rows.push({
       vendor_id: vendorId,
       name,
@@ -41,8 +47,9 @@ export async function POST(req) {
       category: (p.category || 'General').trim(),
       image_urls: [],
       status: 'pending_review',
-      is_available: true,
-      stock_quantity: p.stock_quantity ? parseInt(p.stock_quantity) : null,
+      track_stock: hasQty,
+      is_available: hasQty ? qty > 0 : true,
+      stock_quantity: qty,
     });
   });
 
