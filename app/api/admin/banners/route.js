@@ -17,9 +17,15 @@ export async function GET() {
 export async function POST(req) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { title, subtitle, bg_class, display_order, image_url, image_position } = await req.json();
+  const { title, subtitle, bg_class, display_order, image_url, image_position, link_type, link_target } = await req.json();
   if (!title && !image_url) {
     return NextResponse.json({ error: 'Provide a title or an image' }, { status: 400 });
+  }
+
+  const safeLinkType = ['vendor', 'url'].includes(link_type) ? link_type : 'none';
+  if (safeLinkType === 'vendor' && link_target) {
+    const { data: vendor } = await supabase.from('vendors').select('id').eq('id', link_target).single();
+    if (!vendor) return NextResponse.json({ error: 'Selected store was not found' }, { status: 400 });
   }
 
   const { data, error } = await supabase
@@ -32,6 +38,8 @@ export async function POST(req) {
       is_active: true,
       image_url: image_url || null,
       image_position: image_position || '50% 50%',
+      link_type: safeLinkType,
+      link_target: safeLinkType === 'none' ? null : (link_target || null),
     })
     .select().single();
 
@@ -42,7 +50,13 @@ export async function POST(req) {
 export async function PUT(req) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { id, title, subtitle, bg_class, display_order, image_url, image_position } = await req.json();
+  const { id, title, subtitle, bg_class, display_order, image_url, image_position, link_type, link_target } = await req.json();
+
+  const safeLinkType = ['vendor', 'url'].includes(link_type) ? link_type : 'none';
+  if (safeLinkType === 'vendor' && link_target) {
+    const { data: vendor } = await supabase.from('vendors').select('id').eq('id', link_target).single();
+    if (!vendor) return NextResponse.json({ error: 'Selected store was not found' }, { status: 400 });
+  }
 
   const { error } = await supabase
     .from('banners')
@@ -53,6 +67,8 @@ export async function PUT(req) {
       display_order,
       image_url: image_url || null,
       image_position: image_position || '50% 50%',
+      link_type: safeLinkType,
+      link_target: safeLinkType === 'none' ? null : (link_target || null),
     })
     .eq('id', id);
 
