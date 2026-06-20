@@ -96,6 +96,8 @@ export default function Home() {
   const [closingSoonCount, setClosingSoonCount] = useState(0);
   const [scheduleModal,    setScheduleModal]    = useState(false);
   const [scheduleVendor,   setScheduleVendor]   = useState(null);
+  const [scheduleError,    setScheduleError]    = useState('');
+  const scheduleInputRef = useRef(null);
   const [banners,          setBanners]          = useState(DEFAULT_BANNERS);
   const [loading,          setLoading]          = useState(true);
   const [searchTerm,       setSearchTerm]       = useState('');
@@ -339,6 +341,7 @@ export default function Home() {
   const addItem = (item, vendor) => {
     if (vendor.can_order_now === false) {
       setScheduleVendor(vendor);
+      setScheduleError('');
       setScheduleModal(true);
       return;
     }
@@ -527,14 +530,18 @@ export default function Home() {
           Black background for premium app-like contrast with the orange logo.
           All icon buttons updated to white-on-dark-glass style.
       ────────────────────────────────────────────────────────────────────────── */}
-      <header className="bg-black sticky top-0 z-40 px-4 py-3 flex items-center justify-between max-w-[600px] mx-auto border-b border-white/10">
+      <header className="bg-black sticky top-0 z-40 px-4 flex items-center justify-between max-w-[600px] mx-auto border-b border-white/10 h-20 overflow-hidden">
 
-        {/* Logo */}
+        {/* Logo — sized to comfortably fill the header's fixed height
+            (h-20 = 80px) with a little breathing room, so it reads large
+            without ever spilling past the header's bottom edge regardless
+            of the source image's aspect ratio. overflow-hidden on the
+            header is the real safety net here. */}
         <div
-          className="cursor-pointer shrink-0 -my-5"
+          className="cursor-pointer shrink-0 h-full flex items-center"
           onClick={() => { setSearchTerm(''); setSelectedCategory('All'); }}
         >
-          <img src="/logo.jpeg" alt="Instadal" className="h-28 w-auto object-contain" />
+          <img src="/logo.jpeg" alt="Instadal" className="h-16 w-auto object-contain" />
         </div>
 
         {/* City selector — shows GPS badge if auto-detected */}
@@ -829,6 +836,7 @@ export default function Home() {
                       onClick={() => {
                         if (isClosed) {
                           setScheduleVendor(v);
+                          setScheduleError('');
                           setScheduleModal(true);
                         } else {
                           router.push('/store/' + v.id);
@@ -981,18 +989,36 @@ export default function Home() {
                 <input
                   type="datetime-local"
                   id="schedule-datetime-input"
+                  ref={scheduleInputRef}
                   min={new Date(Date.now() + 15 * 60000).toISOString().slice(0, 16)}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-orange-300"
+                  onChange={() => setScheduleError('')}
+                  onClick={(e) => { if (e.target.showPicker) { try { e.target.showPicker(); } catch {} } }}
+                  className={
+                    'w-full bg-gray-50 border rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none transition-colors ' +
+                    (scheduleError ? 'border-red-300 focus:border-red-400' : 'border-gray-200 focus:border-orange-300')
+                  }
                 />
+                {scheduleError && (
+                  <p className="text-[10px] font-bold text-red-500 mt-1.5">{scheduleError}</p>
+                )}
               </div>
 
               <button
                 onClick={() => {
-                  const input = document.getElementById('schedule-datetime-input');
+                  const input = scheduleInputRef.current;
                   const val = input ? input.value : '';
-                  if (!val) return;
-                  localStorage.setItem('instadal_scheduled_for', new Date(val).toISOString());
-                  localStorage.setItem('instadal_scheduled_vendor', scheduleVendor.name);
+                  if (!val) {
+                    setScheduleError('Pick a delivery date and time first — tap the box above.');
+                    return;
+                  }
+                  try {
+                    localStorage.setItem('instadal_scheduled_for', new Date(val).toISOString());
+                    localStorage.setItem('instadal_scheduled_vendor', scheduleVendor.name);
+                  } catch {
+                    // Storage can fail in some restrictive PWA/webview contexts —
+                    // don't let that silently block the customer from browsing.
+                  }
+                  setScheduleError('');
                   setScheduleModal(false);
                   setScheduleVendor(null);
                   router.push('/store/' + scheduleVendor.id);
