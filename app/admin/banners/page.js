@@ -20,7 +20,7 @@ const icons = {
   refresh: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>,
 };
 
-const emptyForm = { title: '', subtitle: '', bg_class: BG_OPTIONS[0].value, display_order: '0', image_url: '', image_position: '50% 50%' };
+const emptyForm = { title: '', subtitle: '', bg_class: BG_OPTIONS[0].value, display_order: '0', image_url: '', image_position: '50% 50%', link_type: 'none', link_target: '' };
 
 // "63% 40%" -> { x: 63, y: 40 } — falls back to centered if malformed
 function parsePosition(pos) {
@@ -37,6 +37,7 @@ function formatPosition(x, y) {
 export default function AdminBanners() {
   const router = useRouter();
   const [banners, setBanners] = useState([]);
+  const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editBanner, setEditBanner] = useState(null);
@@ -54,7 +55,12 @@ export default function AdminBanners() {
       .then(d => { if (!d) return; setBanners(d.banners || []); setLoading(false); });
   };
 
-  useEffect(() => { fetch_(); }, []);
+  useEffect(() => {
+    fetch_();
+    fetch('/api/admin/vendors')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d && d.vendors) setVendors(d.vendors); });
+  }, []);
 
   const handleBannerImageUpload = async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -108,12 +114,15 @@ export default function AdminBanners() {
       display_order: String(b.display_order || 0),
       image_url: b.image_url || '',
       image_position: b.image_position || '50% 50%',
+      link_type: b.link_type || 'none',
+      link_target: b.link_target || '',
     });
     setShowModal(true);
   };
 
   const handleSave = async () => {
     if (!form.title.trim() && !form.image_url) return;
+    if ((form.link_type === 'vendor' || form.link_type === 'url') && !form.link_target.trim()) return;
     setSaving(true);
     const method = editBanner ? 'PUT' : 'POST';
     const body = { ...form, display_order: parseInt(form.display_order) || 0 };
@@ -200,6 +209,14 @@ export default function AdminBanners() {
                     <span className={'text-xs font-black px-2.5 py-1 rounded-lg ' + (b.is_active ? 'bg-green-900/40 text-green-400' : 'bg-gray-800 text-gray-500')}>
                       {b.is_active ? 'Live' : 'Hidden'}
                     </span>
+                    {b.link_type === 'vendor' && (
+                      <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-orange-900/40 text-orange-400">
+                        → {vendors.find(v => String(v.id) === String(b.link_target))?.name || 'Store'}
+                      </span>
+                    )}
+                    {b.link_type === 'url' && (
+                      <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-blue-900/40 text-blue-400">→ Link</span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -324,6 +341,61 @@ export default function AdminBanners() {
                   className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500" />
               </div>
 
+              {/* Tap action — what happens when a customer taps this banner.
+                  This is what turns the carousel from decoration into an
+                  actual sales channel. */}
+              <div>
+                <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">When tapped</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { v: 'none',   label: 'Nothing' },
+                    { v: 'vendor', label: 'Open a store' },
+                    { v: 'url',    label: 'Open a link' },
+                  ].map(opt => (
+                    <button
+                      key={opt.v}
+                      type="button"
+                      onClick={() => setForm(f => ({ ...f, link_type: opt.v, link_target: opt.v === f.link_type ? f.link_target : '' }))}
+                      className={
+                        'text-xs font-black py-2.5 rounded-xl border transition-colors ' +
+                        (form.link_type === opt.v
+                          ? 'bg-orange-600 border-orange-600 text-white'
+                          : 'bg-gray-800 border-gray-700 text-gray-400 hover:text-white')
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {form.link_type === 'vendor' && (
+                  <select
+                    value={form.link_target}
+                    onChange={e => setForm({ ...form, link_target: e.target.value })}
+                    className="w-full mt-2.5 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-orange-500"
+                  >
+                    <option value="">Select a store…</option>
+                    {vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                  </select>
+                )}
+
+                {form.link_type === 'url' && (
+                  <input
+                    type="text"
+                    value={form.link_target}
+                    onChange={e => setForm({ ...form, link_target: e.target.value })}
+                    placeholder="https://… or /store/123, /category/food, etc."
+                    className="w-full mt-2.5 bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500"
+                  />
+                )}
+
+                {form.link_type !== 'none' && (
+                  <p className="text-[10px] text-gray-600 mt-1.5">
+                    Customers will see a &ldquo;{form.link_type === 'vendor' ? 'Shop now →' : 'View →'}&rdquo; button on this banner.
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-black text-gray-500 mb-1.5 uppercase tracking-widest">Background</label>
@@ -342,7 +414,7 @@ export default function AdminBanners() {
 
               <div className="flex gap-3 pt-1">
                 <button onClick={() => setShowModal(false)} className="flex-1 bg-gray-800 text-gray-400 font-black text-sm py-3 rounded-xl">Cancel</button>
-                <button onClick={handleSave} disabled={saving || (!form.title.trim() && !form.image_url)}
+                <button onClick={handleSave} disabled={saving || (!form.title.trim() && !form.image_url) || ((form.link_type === 'vendor' || form.link_type === 'url') && !form.link_target.trim())}
                   className="flex-1 bg-orange-600 hover:bg-orange-500 text-white font-black text-sm py-3 rounded-xl disabled:opacity-50 transition-colors">
                   {saving ? 'Saving...' : (editBanner ? 'Save Changes' : 'Create Banner')}
                 </button>
