@@ -112,7 +112,7 @@ export async function GET(req) {
     { data: settings },
   ] = await Promise.all([
     vendorQuery,
-    supabase.from('banners').select('id, title, subtitle, bg_class, image_url').eq('is_active', true).order('display_order'),
+    supabase.from('banners').select('id, title, subtitle, bg_class, image_url, image_position, link_type, link_target').eq('is_active', true).order('display_order'),
     supabase.from('app_settings').select('key, value').in('key', ['categories', 'cities']),
   ]);
 
@@ -139,7 +139,7 @@ export async function GET(req) {
 
     const { data: products } = await supabase
       .from('products')
-      .select('id, vendor_id, name, description, customer_price, price, image_urls, category, is_available')
+      .select('id, vendor_id, name, description, customer_price, price, image_urls, category, is_available, track_stock, stock_quantity')
       .eq('status', 'approved')
       .eq('is_available', true)
       .in('vendor_id', vendorIds);
