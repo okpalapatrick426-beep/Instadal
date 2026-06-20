@@ -29,7 +29,7 @@ const statusLabel = { approved: 'Approved', pending_review: 'Pending Review', re
 
 const CATEGORIES = ['Restaurants', 'Fast Food', 'Groceries', 'Beverages', 'Bakery', 'Pharmacy', 'Supermarket', 'General'];
 const DESC_MAX   = 200;
-const emptyForm  = { name: '', description: '', price: '', category: 'Restaurants', stock_quantity: '' };
+const emptyForm  = { name: '', description: '', price: '', category: 'Restaurants', track_stock: false, stock_quantity: '' };
 
 export default function MerchantProducts() {
   const router = useRouter();
@@ -92,7 +92,7 @@ export default function MerchantProducts() {
 
   const openEdit = (p) => {
     setEditProduct(p);
-    setForm({ name: p.name, description: p.description || '', price: String(p.price), category: p.category || 'Restaurants', stock_quantity: p.stock_quantity != null ? String(p.stock_quantity) : '' });
+    setForm({ name: p.name, description: p.description || '', price: String(p.price), category: p.category || 'Restaurants', track_stock: !!p.track_stock, stock_quantity: p.stock_quantity != null ? String(p.stock_quantity) : '' });
     setPreviewUrls(p.image_urls || []); setUrlInput(''); setError(''); setShowModal(true);
   };
 
@@ -133,8 +133,20 @@ export default function MerchantProducts() {
     setError('');
     if (!form.name.trim()) { setError('Product name is required.'); return; }
     if (!form.price || isNaN(parseFloat(form.price))) { setError('Valid price is required.'); return; }
+    if (form.track_stock && (form.stock_quantity === '' || isNaN(parseInt(form.stock_quantity)))) {
+      setError('Enter how many you have, or turn off quantity tracking.');
+      return;
+    }
     setSaving(true);
-    const payload = { name: form.name.trim(), description: form.description.trim(), price: parseFloat(form.price), category: form.category, image_urls: previewUrls, stock_quantity: form.stock_quantity !== '' ? parseInt(form.stock_quantity) : null };
+    const payload = {
+      name: form.name.trim(),
+      description: form.description.trim(),
+      price: parseFloat(form.price),
+      category: form.category,
+      image_urls: previewUrls,
+      track_stock: form.track_stock,
+      stock_quantity: form.track_stock ? parseInt(form.stock_quantity) : null,
+    };
     if (editProduct) payload.id = editProduct.id;
     const res  = await fetch('/api/merchant/products', { method: editProduct ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const data = await res.json();
@@ -149,6 +161,33 @@ export default function MerchantProducts() {
     await fetch('/api/merchant/products', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: product.id, is_available: !product.is_available }) });
     setToggling(null);
     fetchProducts();
+  };
+
+  // Fast +/- stepper for tracked products. Updates optimistically so taps
+  // feel instant, then reconciles with the server response (which is the
+  // source of truth for the zero-stock auto-hide rule).
+  const adjustStock = async (product, delta) => {
+    const optimisticQty = Math.max(0, (product.stock_quantity || 0) + delta);
+    setProducts(prev => prev.map(p => p.id === product.id
+      ? { ...p, stock_quantity: optimisticQty, is_available: optimisticQty > 0 }
+      : p));
+    try {
+      const res = await fetch('/api/merchant/products', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: product.id, stock_delta: delta }),
+      });
+      const data = await res.json();
+      if (res.ok && data.product) {
+        setProducts(prev => prev.map(p => p.id === product.id
+          ? { ...p, stock_quantity: data.product.stock_quantity, is_available: data.product.is_available }
+          : p));
+      } else {
+        fetchProducts(); // reconcile on failure
+      }
+    } catch {
+      fetchProducts();
+    }
   };
 
   const descLeft = DESC_MAX - (form.description?.length || 0);
@@ -216,10 +255,28 @@ export default function MerchantProducts() {
                   </div>
                   <p className="text-gray-500 text-xs mt-0.5 truncate">{p.category}</p>
                   <p className="text-orange-400 font-black text-sm mt-1">₦{(p.price || 0).toLocaleString()}</p>
-                  {p.stock_quantity != null && (
-                    <p className={'text-[10px] font-black mt-0.5 ' + (p.stock_quantity === 0 ? 'text-red-400' : p.stock_quantity <= 5 ? 'text-yellow-400' : 'text-gray-500')}>
-                      {p.stock_quantity === 0 ? '⚠ Out of stock' : p.stock_quantity <= 5 ? '⚠ Low: ' + p.stock_quantity + ' left' : 'Stock: ' + p.stock_quantity}
-                    </p>
+                  {/* Tracked products get a fast +/- stepper right here — no
+                      modal, no re-review. Untracked products show nothing,
+                      same as before: they're "made to order" / unlimited. */}
+                  {p.track_stock && (
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <button
+                        onClick={() => adjustStock(p, -1)}
+                        disabled={(p.stock_quantity || 0) <= 0}
+                        className="w-6 h-6 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-white font-black text-sm flex items-center justify-center transition-colors"
+                      >
+                        −
+                      </button>
+                      <span className={'text-xs font-black min-w-[64px] text-center ' + (p.stock_quantity === 0 ? 'text-red-400' : p.stock_quantity <= 5 ? 'text-yellow-400' : 'text-gray-300')}>
+                        {p.stock_quantity === 0 ? 'Sold out' : p.stock_quantity + ' in stock'}
+                      </span>
+                      <button
+                        onClick={() => adjustStock(p, 1)}
+                        className="w-6 h-6 rounded-lg bg-gray-800 hover:bg-gray-700 text-white font-black text-sm flex items-center justify-center transition-colors"
+                      >
+                        +
+                      </button>
+                    </div>
                   )}
                   {/* Fix 21: rejection note shown to vendor */}
                   {p.status === 'rejected' && p.rejection_note && (
@@ -294,11 +351,32 @@ export default function MerchantProducts() {
                   </select>
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-black text-gray-400 mb-1.5 uppercase tracking-widest">Stock Quantity <span className="text-gray-600 normal-case font-normal">(optional)</span></label>
-                <input type="number" placeholder="Leave blank if unlimited" value={form.stock_quantity} min="0"
-                  onChange={e => setForm({ ...form, stock_quantity: e.target.value })}
-                  className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500 transition-colors" />
+              <div className="bg-gray-800/60 border border-gray-700 rounded-xl p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="text-xs font-black text-gray-300 uppercase tracking-widest">Track exact quantity</label>
+                    <p className="text-[10px] text-gray-500 mt-0.5">
+                      {form.track_stock
+                        ? 'Customers will see "Sold out" and can\'t order once it hits zero.'
+                        : 'Off = made to order / always available, like today.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setForm(f => ({ ...f, track_stock: !f.track_stock }))}
+                    className={'shrink-0 w-11 h-6 rounded-full transition-colors relative ' + (form.track_stock ? 'bg-orange-600' : 'bg-gray-700')}
+                  >
+                    <span className={'absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ' + (form.track_stock ? 'translate-x-[22px]' : 'translate-x-0.5')} />
+                  </button>
+                </div>
+                {form.track_stock && (
+                  <div className="mt-3">
+                    <label className="block text-[10px] font-black text-gray-400 mb-1.5 uppercase tracking-widest">How many do you have right now?</label>
+                    <input type="number" placeholder="e.g. 12" value={form.stock_quantity} min="0"
+                      onChange={e => setForm({ ...form, stock_quantity: e.target.value })}
+                      className="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-orange-500 transition-colors" />
+                  </div>
+                )}
               </div>
               <div>
                 <div className="flex justify-between mb-2">
