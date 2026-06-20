@@ -120,6 +120,12 @@ export default function StorePage() {
               {filtered.map(item => {
                 const isGlowing = glowing[item.id];
                 const price = item.customer_price || item.price || 0;
+                // How many of this item are already sitting in the cart —
+                // needed so the "+" button can stop exactly at what's left,
+                // not just at what was true when the page first loaded.
+                const inCart = cart.filter(i => i.id === item.id).length;
+                const remaining = item.track_stock ? Math.max(0, (item.stock_quantity || 0) - inCart) : null;
+                const isCapped = item.track_stock && remaining <= 0;
                 return (
                   <div key={item.id} className="bg-white border border-gray-100 rounded-2xl p-4 flex items-center gap-3">
                     {item.image_urls && item.image_urls[0] && (
@@ -131,12 +137,19 @@ export default function StorePage() {
                       <p className="font-black text-sm text-gray-900 leading-tight">{item.name}</p>
                       {item.description && <p className="text-[10px] text-gray-400 mt-0.5 line-clamp-2">{item.description}</p>}
                       <p className="text-sm font-black text-orange-600 mt-1.5">₦{price.toLocaleString()}</p>
+                      {item.track_stock && item.stock_quantity <= 5 && (
+                        <p className="text-[10px] font-black text-amber-600 mt-1">
+                          {isCapped ? 'Sold out' : 'Only ' + remaining + ' left'}
+                        </p>
+                      )}
                     </div>
                     <button
-                      onClick={() => addItem(item)}
+                      onClick={() => !isCapped && addItem(item)}
+                      disabled={isCapped}
                       className={'w-9 h-9 rounded-full font-black text-lg flex items-center justify-center transition-all shrink-0 ' +
-                        (isGlowing ? 'bg-green-600 text-white scale-95' : 'bg-orange-50 text-orange-600 hover:bg-orange-100')}>
-                      {isGlowing ? '✓' : '+'}
+                        (isCapped ? 'bg-gray-100 text-gray-300 cursor-not-allowed' :
+                         isGlowing ? 'bg-green-600 text-white scale-95' : 'bg-orange-50 text-orange-600 hover:bg-orange-100')}>
+                      {isCapped ? '✕' : isGlowing ? '✓' : '+'}
                     </button>
                   </div>
                 );
