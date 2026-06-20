@@ -18,7 +18,7 @@ export async function GET(req) {
 
     supabase
       .from('products')
-      .select('id, name, description, customer_price, price, image_urls, category, is_available')
+      .select('id, name, description, customer_price, price, image_urls, category, is_available, track_stock, stock_quantity')
       .eq('vendor_id', id)
       .eq('status', 'approved')
       .eq('is_available', true)
