@@ -1,4 +1,5 @@
 "use client";
+import { track } from '../../../lib/trackEvent';
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCart } from '../../CartContext';
@@ -78,32 +79,44 @@ function OrdersContent() {
     fetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        reference,
-        customerName: pending.customerName,
-        customerEmail: pending.customerEmail,
-        customerPhone: pending.customerPhone,
-        deliveryAddress: pending.deliveryAddress,
-        city: pending.city,
-        items: pending.items,
-        subtotal: pending.subtotal,
-        deliveryFee: pending.deliveryFee,
-        total: pending.total,
-        nickname: pending.nickname,       // Fix 2
-        vendorIds: pending.vendorIds,     // Fix 11
-      }),
+      body: JSON.stringify({ reference }),
     })
       .then(r => r.json())
       .then(d => {
-        if (d.success) {
-          setNewOrder({ ...pending, id: d.order && d.order.id, status: 'pending', orderCode: d.order && d.order.order_code });
+        if (d.success && d.order) {
+          // Build the confirmation from the server's record of what was
+          // actually verified/charged — not from `pending`, which is just
+          // what this browser locally thinks happened and is no longer
+          // trusted for anything financial.
+          setNewOrder({
+            id:              d.order.id,
+            status:          d.order.status,
+            orderCode:       d.order.order_code,
+            items:           d.order.items || [],
+            subtotal:        typeof d.subtotal === 'number' ? d.subtotal : pending.subtotal,
+            deliveryFee:     typeof d.deliveryFee === 'number' ? d.deliveryFee : pending.deliveryFee,
+            total:           d.order.total_amount,
+            nickname:        d.order.nickname || pending.nickname,
+            customerName:    d.order.customer_name,
+            deliveryAddress: d.order.delivery_address,
+            isScheduled:     d.order.is_scheduled,
+            scheduledFor:    d.order.scheduled_for,
+          });
           setState('success');
+          if (!d.alreadySaved) {
+            track('purchase', {
+              targetType: 'order',
+              targetId:   d.order.order_code,
+              valueNgn:   d.order.total_amount,
+              meta:       { itemCount: (d.order.items || []).length, scheduled: !!d.order.is_scheduled },
+            });
+          }
           localStorage.removeItem('instadal_pending_order');
           // Fix 4: clear cart HERE, only after order is confirmed
           updateCart([]);
           // Save lookup values
-          if (pending.customerEmail) localStorage.setItem('instadal_customer_email', pending.customerEmail);
-          if (pending.customerPhone) localStorage.setItem('instadal_customer_phone', pending.customerPhone);
+          if (d.order.customer_email) localStorage.setItem('instadal_customer_email', d.order.customer_email);
+          if (d.order.customer_phone) localStorage.setItem('instadal_customer_phone', d.order.customer_phone);
         } else {
           setState('error');
         }
