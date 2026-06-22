@@ -1,13 +1,7 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
 import bcrypt from 'bcryptjs';
-
-async function getVendorId() {
-  const cookieStore = await cookies();
-  const cookieObj = cookieStore.get('merchant_session');
-  return cookieObj ? cookieObj.value : null;
-}
+import { getVendorId } from '@/lib/checkMerchant';
 
 // GET — return vendor profile (city shown read-only, not editable)
 export async function GET() {
