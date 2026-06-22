@@ -1,11 +1,6 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
-
-async function getVendorId() {
-  const cookieStore = await cookies();
-  return cookieStore.get('merchant_session')?.value || null;
-}
+import { getVendorId } from '@/lib/checkMerchant';
 
 // GET — fetch order slices for this vendor
 // ?markSeen=1  → mark sent→seen (only on first load, not on every Realtime-triggered refetch)
