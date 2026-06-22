@@ -1,11 +1,27 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { getVendorsWithProducts } from '@/lib/storefrontData';
+import { isRateLimited, getClientIp } from '@/lib/rateLimit';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DAL API PROXY — GROQ EDITION, WITH TOOL-CALLING + CHAT LOGGING
 //
 //   Browser (DalWidget.js) → POST /api/dal → Groq API → back to browser
 //                                          ↘ logs both turns to dal_chat_logs
+//
+// SECURITY HISTORY — read before touching this file:
+// This route used to take a `vendors` array straight from the request body
+// and trust it both for what Dal told the user was on the menu AND for
+// resolving build_order tool calls into actual cart items/prices/status.
+// The "server-side enforcement" of vendor open/closed status (see
+// buildProductLookup below) was enforcing against that SAME client-supplied
+// data — so a crafted request could claim can_order_now: true for a closed
+// vendor with a fabricated low price, and both the menu Dal describes and
+// the order it builds would be wrong in the attacker's favor. FIX: vendors,
+// their menus, prices, and status are now fetched fresh from the database
+// by city on every request, via the same helper /api/storefront uses. The
+// client can no longer say what's on the menu, what it costs, or whether a
+// vendor is open.
 //
 // PERSONALITY NOTE (read this before changing the prompt):
 //   Dal is positioned as a warm, food-savvy companion who understands
@@ -136,19 +152,6 @@ const TOOLS = [
   },
 ];
 
-const requestLog = new Map();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_MAX       = 15;
-
-function isRateLimited(ip) {
-  const now = Date.now();
-  const entry = requestLog.get(ip);
-  if (!entry) { requestLog.set(ip, { count: 1, windowStart: now }); return false; }
-  if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS) { requestLog.set(ip, { count: 1, windowStart: now }); return false; }
-  entry.count += 1;
-  return entry.count > RATE_LIMIT_MAX;
-}
-
 function buildProductLookup(vendors) {
   const map = {};
   (vendors || []).forEach((v) => {
@@ -185,12 +188,9 @@ async function logChatTurn(sessionId, city, role, content, ledToOrder) {
 
 export async function POST(req) {
   try {
-    const ip =
-      req.headers.get('x-forwarded-for') ||
-      req.headers.get('x-real-ip') ||
-      'unknown';
+    const ip = getClientIp(req);
 
-    if (isRateLimited(ip)) {
+    if (isRateLimited('dal:' + ip, { windowMs: 60_000, max: 15 })) {
       return NextResponse.json(
         { error: 'Too many messages. Slow down a little and try again in a minute.' },
         { status: 429 }
@@ -198,16 +198,18 @@ export async function POST(req) {
     }
 
     const body = await req.json();
-    const messages       = Array.isArray(body.messages) ? body.messages : [];
-    const vendors        = Array.isArray(body.vendors) ? body.vendors : [];
-    const city            = typeof body.city === 'string' ? body.city : '';
-    const locationSource  = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
+    const messages        = Array.isArray(body.messages) ? body.messages : [];
+    const city             = typeof body.city === 'string' ? body.city : '';
+    const locationSource   = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
     const sessionId        = typeof body.sessionId === 'string' ? body.sessionId : null;
-    const closedCount      = typeof body.closedCount === 'number' ? body.closedCount : 0;
 
     if (messages.length === 0) {
       return NextResponse.json({ error: 'No message provided' }, { status: 400 });
     }
+
+    // Fetch the real, current menu/prices/status from the database — never
+    // trust a "vendors" payload from the client (see SECURITY HISTORY above).
+    const { vendors, closedCount } = await getVendorsWithProducts(city || 'Port Harcourt');
 
     // Log the latest user turn (the rest of the conversation was already logged
     // on previous calls — we only need to log what's new each time)
