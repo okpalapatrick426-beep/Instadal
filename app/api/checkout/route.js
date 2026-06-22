@@ -1,3 +1,4 @@
+export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getVerifiedProduct } from '@/lib/storefrontData';
 import { calcServerDeliveryFee } from '@/lib/deliveryFee';
