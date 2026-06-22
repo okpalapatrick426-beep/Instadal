@@ -18,6 +18,17 @@ export const metadata = {
     'gadget delivery Nigeria', 'mall delivery Nigeria',
   ],
   metadataBase: new URL('https://instadal.vercel.app'),
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
+  },
   verification: {
     google: '_wGGLgzB3z1i0qVwXB5cBDwppid8ufzUEJXChMOJYAk',
   },
