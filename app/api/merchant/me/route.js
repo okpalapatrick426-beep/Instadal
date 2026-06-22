@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
+import { getVendorId } from '@/lib/checkMerchant';
 
 export async function GET() {
-  const cookieStore = await cookies();
-  const vendorId = cookieStore.get('merchant_session')?.value;
+  const vendorId = await getVendorId();
 
   if (!vendorId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
