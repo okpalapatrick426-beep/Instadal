@@ -1,11 +1,6 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import { supabase } from '@/lib/supabase';
-
-async function getVendorId() {
-  const cookieStore = await cookies();
-  return cookieStore.get('merchant_session')?.value || null;
-}
+import { getVendorId } from '@/lib/checkMerchant';
 
 // GET — fetch notifications, auto-delete those older than 30 days (Fix N)
 export async function GET() {
