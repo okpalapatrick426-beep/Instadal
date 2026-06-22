@@ -60,51 +60,24 @@ async function scheduleCustomerWhatsApp(order) {
     .eq('id', order.id);
 }
 
-// ── Decrement stock for tracked products after a successful order ───────────
-// Only touches products that have track_stock = true — untracked ("made to
-// order") products are intentionally left alone, exactly as before. Each
-// tracked product is clamped at 0 and auto-flipped to is_available = false
-// the moment it hits zero, so it disappears from the storefront immediately
-// rather than relying on the vendor to notice and hide it manually.
-async function decrementStock(items) {
-  if (!Array.isArray(items) || items.length === 0) return;
-
-  const ids = items.map(i => i.id).filter(Boolean);
-  if (ids.length === 0) return;
-
-  const { data: products } = await supabase
-    .from('products')
-    .select('id, track_stock, stock_quantity')
-    .in('id', ids);
-
-  if (!products || products.length === 0) return;
-
-  const updates = products
-    .filter(p => p.track_stock)
-    .map(p => {
-      const orderedItem = items.find(i => i.id === p.id);
-      const qtyOrdered = (orderedItem && orderedItem.quantity) || 1;
-      const next = Math.max(0, (p.stock_quantity || 0) - qtyOrdered);
-      return { id: p.id, stock_quantity: next, is_available: next > 0 };
-    });
-
-  // Supabase JS has no native bulk-update-with-different-values, so each
-  // tracked product is updated individually. Order volume per webhook call
-  // is small (one customer's cart), so this stays well within limits.
-  await Promise.all(
-    updates.map(u =>
-      supabase.from('products').update({ stock_quantity: u.stock_quantity, is_available: u.is_available }).eq('id', u.id)
-    )
-  );
-}
-
 export async function POST(req) {
   const signature = req.headers.get('x-paystack-signature');
   const body      = await req.text();
 
   const hmac = crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY);
   const hash = hmac.update(body).digest('hex');
-  if (hash !== signature) {
+
+  let validSignature = false;
+  try {
+    validSignature = !!signature && crypto.timingSafeEqual(
+      Buffer.from(hash,      'hex'),
+      Buffer.from(signature, 'hex')
+    );
+  } catch {
+    validSignature = false; // Buffer.from throws if hex strings have different lengths
+  }
+
+  if (!validSignature) {
     return NextResponse.json({ message: 'Invalid signature' }, { status: 400 });
   }
 
@@ -150,7 +123,6 @@ export async function POST(req) {
         await Promise.all([
           notifyAdminWhatsApp(newOrder),
           scheduleCustomerWhatsApp(newOrder),
-          decrementStock(newOrder.items),
         ]);
       }
     }
