@@ -72,6 +72,7 @@ export default function LocationPicker({ initialCoords, onConfirm, onClose }) {
   const mapInstance    = useRef(null);
   const [ready, setReady]           = useState(false);
   const [centerAddress, setCenterAddress] = useState('Move the map to set your location…');
+  const [centerCity,    setCenterCity]    = useState(null);
   const [resolving, setResolving]   = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -89,6 +90,8 @@ export default function LocationPicker({ initialCoords, onConfirm, onClose }) {
       );
       const d = await res.json();
       setCenterAddress(formatAddress(d) || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+      const a = d.address || {};
+      setCenterCity(a.city || a.town || a.county || null);
     } catch {
       setCenterAddress(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
     } finally {
@@ -184,7 +187,7 @@ export default function LocationPicker({ initialCoords, onConfirm, onClose }) {
   const handleConfirm = () => {
     if (!mapInstance.current) return;
     const c = mapInstance.current.getCenter();
-    onConfirm({ lat: c.lat, lng: c.lng, address: centerAddress });
+    onConfirm({ lat: c.lat, lng: c.lng, address: centerAddress, city: centerCity });
   };
 
   return (
