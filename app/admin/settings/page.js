@@ -258,7 +258,10 @@ export default function AdminSettings() {
             {/* Fix 13: Nationwide delivery toggle */}
             <div className="flex items-center justify-between bg-gray-800 rounded-xl px-4 py-3">
               <div>
-                <p className="text-sm font-black text-white">🌍 Nationwide Delivery</p>
+                <p className="text-sm font-black text-white flex items-center gap-2">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  Nationwide Delivery
+                </p>
                 <p className="text-[10px] text-gray-500 mt-0.5">
                   OFF = customers only see vendors in their selected city (recommended for now).<br/>
                   ON = all vendors across all cities are visible to everyone.
