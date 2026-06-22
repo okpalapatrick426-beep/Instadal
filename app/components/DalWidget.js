@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCart } from '../CartContext';
+import { track } from '../../lib/trackEvent';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DAL — INSTADAL'S AI ORDERING ASSISTANT
@@ -254,6 +255,8 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
     const newMessages = [...messages, { role: 'user', content: userText }];
     setMessages(newMessages);
     setLoading(true);
+
+    track('dal_message', { searchQuery: userText, city, meta: { sessionId: activeId } });
 
     try {
       const response = await fetch('/api/dal', {
