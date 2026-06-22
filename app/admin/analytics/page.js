@@ -342,6 +342,9 @@ export default function AnalyticsDashboard() {
               Admins
             </button>
           )}
+          <button onClick={() => router.push('/admin/analytics/behavior')} className="text-xs font-black text-gray-500 hover:text-white border border-gray-800 px-3 py-1.5 rounded-lg transition-colors">
+            Behavior →
+          </button>
         </div>
       </header>
 
