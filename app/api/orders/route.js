@@ -33,22 +33,36 @@ function buildWhatsAppMessage(order) {
   ].join('\n');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// SECURITY HISTORY — read before touching this file:
+//
+// This route used to take customerName/email/phone, items, subtotal,
+// deliveryFee, total, nickname, vendorIds, and scheduledFor straight from
+// the request body, only checking that the client's claimed `total` matched
+// what Paystack actually charged. But the charged amount was ALSO set by
+// the client (via /api/checkout), and item prices were never checked
+// against the product catalog at all — someone could pay a token amount
+// and still get an order created for whatever expensive items they listed.
+//
+// FIX: /api/checkout now writes the verified items/subtotal/delivery_fee/
+// scheduling info into the Paystack transaction's metadata at creation time
+// (server-side, from the database). This endpoint reads the order's
+// contents from THAT metadata — which only our server could have set —
+// rather than from whatever the client sends here. `reference` is the only
+// thing that needs to come from the client. This mirrors exactly what
+// /api/webhook already does (the two paths must agree, since either one
+// might be the one that actually creates the order).
+// ─────────────────────────────────────────────────────────────────────────────
+
 export async function POST(req) {
-  const {
-    reference,
-    customerName, customerEmail, customerPhone,
-    deliveryAddress, city,
-    items, subtotal, deliveryFee, total,
-    nickname,
-    vendorIds,
-    scheduledFor,
-  } = await req.json();
+  const body = await req.json();
+  const { reference } = body;
 
   if (!reference) return NextResponse.json({ error: 'No reference' }, { status: 400 });
 
   const { data: existing } = await supabase
     .from('orders')
-    .select('id, status, order_code')
+    .select('*')
     .eq('paystack_reference', reference)
     .single();
 
@@ -65,48 +79,58 @@ export async function POST(req) {
     return NextResponse.json({ error: 'Payment not verified' }, { status: 402 });
   }
 
-  const paidAmount = paystackData.data.amount / 100;
-  if (Math.abs(paidAmount - total) > 1) {
-    return NextResponse.json(
-      { error: `Payment amount mismatch. Expected ₦${total} but received ₦${paidAmount}` },
-      { status: 402 }
-    );
+  const { amount, metadata } = paystackData.data;
+  if (!metadata || !Array.isArray(metadata.cart_items)) {
+    // Should never happen for transactions created via our own /api/checkout,
+    // but guard against malformed/foreign references rather than falling
+    // back to trusting the request body.
+    return NextResponse.json({ error: 'Order details missing from transaction' }, { status: 422 });
   }
 
+  const items        = metadata.cart_items;
+  const totalAmount  = (amount || 0) / 100; // what was actually charged — source of truth
+  const subtotal     = typeof metadata.subtotal === 'number' ? metadata.subtotal : items.reduce((s, i) => s + (i.price || 0) * (i.quantity || 1), 0);
+  const deliveryFee  = typeof metadata.delivery_fee === 'number' ? metadata.delivery_fee : Math.max(0, totalAmount - subtotal);
+
+  const scheduledForTs = metadata.scheduled_for ? new Date(metadata.scheduled_for).toISOString() : null;
   const orderCode = generateOrderCode();
 
-  const pendingOrder = { customer_name: customerName, customer_phone: customerPhone, delivery_address: deliveryAddress, total_amount: total, order_code: orderCode, items: items || [] };
+  const pendingOrder = {
+    customer_name: metadata.customer_name,
+    customer_phone: metadata.customer_phone,
+    delivery_address: metadata.delivery_address,
+    total_amount: totalAmount,
+    order_code: orderCode,
+    items,
+  };
   const whatsappMessage = buildWhatsAppMessage(pendingOrder);
-
-  const isScheduled    = !!(scheduledFor);
-  const scheduledForTs = scheduledFor ? new Date(scheduledFor).toISOString() : null;
 
   const { data: order, error } = await supabase
     .from('orders')
     .insert({
-      customer_name:            customerName,
-      customer_email:           customerEmail,
-      customer_phone:           customerPhone,
-      delivery_address:         deliveryAddress,
-      city:                     city || 'Port Harcourt',
-      total_amount:             total,
+      customer_name:            metadata.customer_name      || '',
+      customer_email:           metadata.customer_email     || '',
+      customer_phone:           metadata.customer_phone     || '',
+      delivery_address:         metadata.delivery_address   || '',
+      city:                     metadata.city                || 'Port Harcourt',
+      total_amount:             totalAmount,
       paystack_reference:       reference,
       status:                   'pending',
       items:                    items,
       order_code:               orderCode,
-      nickname:                 nickname || null,
-      vendor_ids:               vendorIds || [],
-      pending_whatsapp_message: whatsappMessage,
-      is_scheduled:             isScheduled,
+      nickname:                 metadata.nickname           || null,
+      vendor_ids:               metadata.vendor_ids || [],
+      is_scheduled:             !!(scheduledForTs),
       scheduled_for:            scheduledForTs,
-      scheduled_status:         isScheduled ? 'waiting' : null,
+      scheduled_status:         scheduledForTs ? 'waiting' : null,
+      pending_whatsapp_message: whatsappMessage,
     })
     .select()
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  return NextResponse.json({ success: true, order });
+  return NextResponse.json({ success: true, order, subtotal, deliveryFee });
 }
 
 export async function GET(req) {
