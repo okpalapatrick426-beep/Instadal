@@ -569,7 +569,7 @@ export default function Home() {
         {showGpsBadge && (
           <div className="bg-orange-50 border border-orange-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-orange-500 text-base">📍</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="#f97316" className="shrink-0"><path d="M12 0C7.6 0 4 3.6 4 8c0 5.4 8 16 8 16s8-10.6 8-16c0-4.4-3.6-8-8-8z"/><circle cx="12" cy="8" r="3" fill="white"/></svg>
               <div>
                 <p className="text-xs font-black text-orange-800">Delivering to {selectedCity}</p>
                 <p className="text-[10px] text-orange-600">Auto-detected from your location</p>
@@ -848,8 +848,9 @@ export default function Home() {
               <div>
                 <h3 className="font-black text-base text-gray-900">Select Delivery City</h3>
                 {gpsCity && (
-                  <p className="text-[10px] text-orange-500 font-bold mt-0.5">
-                    📍 Detected: {gpsCity}
+                  <p className="text-[10px] text-orange-500 font-bold mt-0.5 flex items-center gap-1">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C7.6 0 4 3.6 4 8c0 5.4 8 16 8 16s8-10.6 8-16c0-4.4-3.6-8-8-8z"/><circle cx="12" cy="8" r="3" fill="white"/></svg>
+                    Detected: {gpsCity}
                   </p>
                 )}
               </div>
@@ -873,7 +874,7 @@ export default function Home() {
                   }
                 >
                   {gpsCity === city && selectedCity !== city && (
-                    <span className="text-orange-500 text-[8px]">📍</span>
+                    <svg width="8" height="8" viewBox="0 0 24 24" fill="#f97316" className="inline-block mr-0.5"><path d="M12 0C7.6 0 4 3.6 4 8c0 5.4 8 16 8 16s8-10.6 8-16c0-4.4-3.6-8-8-8z"/></svg>
                   )}
                   {city}
                 </button>
