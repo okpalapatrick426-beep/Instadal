@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { supabase } from '@/lib/supabase';
+import { isRateLimited, getClientIp, safeCompare } from '@/lib/rateLimit';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Admin login — handles both super admin and sub-admin (zone admin) login.
@@ -14,11 +15,17 @@ import { supabase } from '@/lib/supabase';
 //              password checked via bcrypt,
 //              session stored in admin_sessions table,
 //              cookie value = raw random token.
+//
+// SECURITY: ADMIN_SECRET no longer has a hardcoded fallback (see checkAdmin.js
+// history note). If it's missing, super-admin login is refused with a 500
+// rather than silently signing tokens with a guessable default. Password
+// comparison uses a constant-time compare, and login attempts are rate
+// limited per IP to slow down brute-forcing.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function generateSuperToken() {
+function generateSuperToken(secret) {
   const ts   = Date.now().toString();
-  const hmac = crypto.createHmac('sha256', process.env.ADMIN_SECRET || 'fallback-change-me');
+  const hmac = crypto.createHmac('sha256', secret);
   return `${ts}.${hmac.update(ts).digest('hex')}`;
 }
 
@@ -27,6 +34,11 @@ function generateSubToken() {
 }
 
 export async function POST(req) {
+  const ip = getClientIp(req);
+  if (isRateLimited('admin-login:' + ip, { windowMs: 60_000, max: 8 })) {
+    return NextResponse.json({ success: false, error: 'Too many login attempts. Please wait a minute and try again.' }, { status: 429 });
+  }
+
   const { email, password } = await req.json();
 
   if (!password) {
@@ -34,12 +46,17 @@ export async function POST(req) {
   }
 
   // ── Super admin path ───────────────────────────────────────────────────────
+  const adminSecret   = process.env.ADMIN_SECRET;
   const superEmail    = process.env.ADMIN_EMAIL || '';
   const superPassword = process.env.ADMIN_PASSWORD || '';
-  const isSuperLogin  = (!superEmail || email === superEmail) && password === superPassword;
+  const isSuperLogin  = !!superPassword && (!superEmail || email === superEmail) && safeCompare(password, superPassword);
 
   if (isSuperLogin) {
-    const token = generateSuperToken();
+    if (!adminSecret) {
+      console.error('[Instadal] ADMIN_SECRET is not configured.');
+      return NextResponse.json({ success: false, error: 'Admin login is not configured.' }, { status: 500 });
+    }
+    const token = generateSuperToken(adminSecret);
     const res   = NextResponse.json({ success: true, role: 'super', name: 'Patrick' });
     res.cookies.set('admin_session', token, {
       httpOnly: true,
