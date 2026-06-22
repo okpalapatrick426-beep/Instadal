@@ -2,6 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCart } from '../../CartContext';
+import LocationPicker from '../../components/LocationPicker';
+import { track } from '../../../lib/trackEvent';
 
 // ── Nickname generator ────────────────────────────────────────────────────────
 const ADJECTIVES = ['swift','brave','bright','calm','bold','sharp','quick','clean','cool','strong','fresh','smart','wild','pure','keen'];
@@ -90,6 +92,12 @@ export default function CheckoutPage() {
   const [scheduledFor,   setScheduledFor]   = useState(null);  // ISO string if this is a scheduled order
   const [scheduledVendorName, setScheduledVendorName] = useState(null);
 
+  // ── Precise location picker ──────────────────────────────────────────────────
+  // addressConfirmed = true only once a pin-accurate location has actually been
+  // set (via GPS-then-confirm, or via the map picker) — never just from typing.
+  const [showPicker,        setShowPicker]        = useState(false);
+  const [addressConfirmed,  setAddressConfirmed]  = useState(false);
+
   // ── Load saved data on mount ─────────────────────────────────────────────────
   useEffect(() => {
     const savedCity = localStorage.getItem('instadal_city');
@@ -162,6 +170,10 @@ export default function CheckoutPage() {
               setGpsAddress(readable);
               setAddressMode('gps');
               setForm(f => ({ ...f, address: readable }));
+              // GPS coords are real measured coordinates, not a typed guess —
+              // count this as a precise, confirmed location. The user can
+              // still fine-tune via "Adjust pin location" below.
+              setAddressConfirmed(true);
             }
           })
           .catch(() => {});
@@ -210,13 +222,23 @@ export default function CheckoutPage() {
   const handleIncreaseItem = (item)   => updateCart([...cart, { ...item }]);
   const handleRemoveItem   = (itemId) => updateCart(cart.filter(i => i.id !== itemId));
 
+  const [landmarkNote, setLandmarkNote] = useState('');
+
+  // Final delivery address sent to the server: always the precise,
+  // pin-derived address, with the optional landmark note appended — never
+  // a freehand-typed address on its own.
+  const finalDeliveryAddress = landmarkNote.trim()
+    ? `${form.address} (${landmarkNote.trim()})`
+    : form.address;
+
   // ── Form validation ──────────────────────────────────────────────────────────
   const validateForm = () => {
     const errors = {};
     if (!form.name.trim())                                      errors.name    = 'Enter your name';
     if (!form.email.trim() || !/\S+@\S+\.\S+/.test(form.email)) errors.email  = 'Enter a valid email';
     if (!form.phone.trim() || form.phone.replace(/\D/g, '').length < 10) errors.phone = 'Enter a valid phone number';
-    if (!form.address.trim())                                   errors.address = 'Enter your delivery address';
+    if (!form.address.trim() || !addressConfirmed)
+      errors.address = 'Set your exact delivery location on the map';
     setFormErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -226,8 +248,10 @@ export default function CheckoutPage() {
     if (!validateForm() || isLoading) return;
     setIsLoading(true);
 
+    track('begin_checkout', { valueNgn: total, city, meta: { itemCount: groupedCart.length, scheduled: !!scheduledFor } });
+
     localStorage.setItem('instadal_customer_details', JSON.stringify({
-      name: form.name, email: form.email, phone: form.phone, address: form.address,
+      name: form.name, email: form.email, phone: form.phone, address: finalDeliveryAddress,
     }));
 
     try {
@@ -236,30 +260,39 @@ export default function CheckoutPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email:           form.email,
-          amount:          total * 100, // kobo
           customerName:    form.name,
           customerPhone:   form.phone,
-          deliveryAddress: form.address,
+          deliveryAddress: finalDeliveryAddress,
           city,
-          cartItems:       groupedCart,
+          cartItems:       groupedCart.map(i => ({ id: i.id, quantity: i.quantity })),
+          customerLat:     customerCoords ? customerCoords.lat : null,
+          customerLng:     customerCoords ? customerCoords.lng : null,
           scheduledFor:    scheduledFor || null,
+          nickname,
         }),
       });
 
       const data = await response.json();
 
       if (data.status) {
+        // Use the server's recomputed totals — they're the authoritative
+        // numbers actually being charged, not whatever this page calculated
+        // locally (which the server no longer trusts).
+        const finalSubtotal    = typeof data.server_subtotal     === 'number' ? data.server_subtotal     : subtotal;
+        const finalDeliveryFee = typeof data.server_delivery_fee === 'number' ? data.server_delivery_fee : deliveryFee;
+        const finalTotal       = typeof data.server_total        === 'number' ? data.server_total        : total;
+
         localStorage.setItem('instadal_pending_order', JSON.stringify({
           reference:       data.data.reference,
           customerName:    form.name,
           customerEmail:   form.email,
           customerPhone:   form.phone,
-          deliveryAddress: form.address,
+          deliveryAddress: finalDeliveryAddress,
           city,
           items:           groupedCart,
-          subtotal,
-          deliveryFee,
-          total,
+          subtotal:        finalSubtotal,
+          deliveryFee:     finalDeliveryFee,
+          total:           finalTotal,
           nickname,
           vendorIds:       uniqueVendorIds,
           scheduledFor:    scheduledFor || null,
@@ -269,7 +302,7 @@ export default function CheckoutPage() {
         localStorage.removeItem('instadal_scheduled_vendor');
         window.location.href = data.data.authorization_url;
       } else {
-        alert('Payment initiation failed: ' + (data.message || 'Check your API keys'));
+        alert('Payment initiation failed: ' + (data.error || data.message || 'Please try again.'));
         setIsLoading(false);
       }
     } catch {
@@ -479,33 +512,44 @@ export default function CheckoutPage() {
                 {gpsStatus === 'got' && gpsAddress && (
                   <div
                     className={
-                      'rounded-xl border p-3 flex items-start gap-3 cursor-pointer transition-colors ' +
+                      'rounded-xl border p-3 flex items-start gap-3 transition-colors ' +
                       (addressMode === 'gps' ? 'border-orange-400 bg-orange-50' : 'border-gray-100 bg-gray-50')
                     }
-                    onClick={() => { setAddressMode('gps'); setForm(f => ({ ...f, address: gpsAddress })); }}
                   >
-                    <div className={
-                      'mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ' +
-                      (addressMode === 'gps' ? 'border-orange-500' : 'border-gray-300')
-                    }>
-                      {addressMode === 'gps' && <div className="w-2 h-2 rounded-full bg-orange-500" />}
+                    <div
+                      className="flex items-start gap-3 flex-1 min-w-0 cursor-pointer"
+                      onClick={() => { setAddressMode('gps'); setForm(f => ({ ...f, address: gpsAddress })); setAddressConfirmed(true); }}
+                    >
+                      <div className={
+                        'mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ' +
+                        (addressMode === 'gps' ? 'border-orange-500' : 'border-gray-300')
+                      }>
+                        {addressMode === 'gps' && <div className="w-2 h-2 rounded-full bg-orange-500" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-black text-orange-600 uppercase tracking-wider mb-0.5">
+                          Use my current location
+                        </p>
+                        <p className="text-xs text-gray-700 leading-snug">{gpsAddress}</p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-black text-orange-600 uppercase tracking-wider mb-0.5">
-                        Use my current location
-                      </p>
-                      <p className="text-xs text-gray-700 leading-snug">{gpsAddress}</p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setAddressMode('gps'); setShowPicker(true); }}
+                      className="shrink-0 text-[10px] font-bold text-orange-600 underline whitespace-nowrap mt-0.5"
+                    >
+                      Adjust pin
+                    </button>
                   </div>
                 )}
 
-                {/* Manual option */}
+                {/* Manual option — opens the precise pin-drop picker, never free-text */}
                 <div
                   className={
                     'rounded-xl border p-3 flex items-start gap-3 cursor-pointer transition-colors ' +
                     (addressMode === 'manual' ? 'border-orange-400 bg-orange-50' : 'border-gray-100 bg-gray-50')
                   }
-                  onClick={() => { setAddressMode('manual'); setForm(f => ({ ...f, address: '' })); }}
+                  onClick={() => { setAddressMode('manual'); setShowPicker(true); }}
                 >
                   <div className={
                     'mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ' +
@@ -513,35 +557,65 @@ export default function CheckoutPage() {
                   }>
                     {addressMode === 'manual' && <div className="w-2 h-2 rounded-full bg-orange-500" />}
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <p className="text-[10px] font-black text-gray-600 uppercase tracking-wider mb-0.5">
                       Deliver somewhere else
                     </p>
-                    <p className="text-[10px] text-gray-400">Home, hostel, office — anywhere</p>
+                    {addressMode === 'manual' && addressConfirmed && form.address ? (
+                      <p className="text-xs text-gray-700 leading-snug">{form.address}</p>
+                    ) : (
+                      <p className="text-[10px] text-gray-400">Tap to drop a pin on the exact spot</p>
+                    )}
                   </div>
+                  {addressMode === 'manual' && (
+                    <span className="shrink-0 text-[10px] font-bold text-orange-600 underline whitespace-nowrap mt-0.5">
+                      {addressConfirmed ? 'Change' : 'Set location'}
+                    </span>
+                  )}
                 </div>
 
-                {/* Address textarea */}
-                <textarea
-                  placeholder={
-                    addressMode === 'gps'
-                      ? 'Add landmark or extra detail (optional)'
-                      : 'e.g. No. 5 Zik Ave, beside GTBank, Awka'
-                  }
-                  value={addressMode === 'manual' ? form.address : (form.address === gpsAddress ? '' : form.address)}
-                  onChange={e => {
-                    const val = e.target.value;
-                    setForm(f => ({ ...f, address: val || (addressMode === 'gps' ? gpsAddress : '') }));
-                  }}
-                  rows={2}
-                  className={inputClass('address') + ' resize-none'}
-                />
+                {!addressConfirmed && (
+                  <p className="text-[10px] text-amber-600 font-bold pl-1">
+                    Set your exact location on the map so the rider doesn&rsquo;t get lost.
+                  </p>
+                )}
+
+                {/* Landmark/extra detail — supplements the precise address, never replaces it */}
+                {addressConfirmed && (
+                  <textarea
+                    placeholder="Add landmark or extra detail (optional) — e.g. blue gate, 2nd floor"
+                    value={landmarkNote}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setLandmarkNote(val);
+                    }}
+                    rows={2}
+                    className={inputClass('address') + ' resize-none'}
+                  />
+                )}
                 {formErrors.address && (
                   <p className="text-[10px] text-red-500 font-bold mt-1 pl-1">{formErrors.address}</p>
                 )}
               </div>
             </div>
           </div>
+        )}
+
+        {showPicker && (
+          <LocationPicker
+            initialCoords={customerCoords}
+            onClose={() => setShowPicker(false)}
+            onConfirm={({ lat, lng, address }) => {
+              setCustomerCoords({ lat, lng });
+              setForm(f => ({ ...f, address }));
+              if (addressMode === 'gps') {
+                setGpsAddress(address);
+              }
+              setAddressConfirmed(true);
+              setFeeEstimated(false);
+              setShowPicker(false);
+            }}
+          />
         )}
 
         {/* Scheduled order notice */}
