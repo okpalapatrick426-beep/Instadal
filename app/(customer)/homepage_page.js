@@ -1,8 +1,9 @@
 "use client";
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCart } from '../CartContext';
 import DalWidget from '../components/DalWidget';
+import { track } from '../../lib/trackEvent';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SPLASH: We check sessionStorage synchronously via useLayoutEffect so the
@@ -96,8 +97,6 @@ export default function Home() {
   const [closingSoonCount, setClosingSoonCount] = useState(0);
   const [scheduleModal,    setScheduleModal]    = useState(false);
   const [scheduleVendor,   setScheduleVendor]   = useState(null);
-  const [scheduleError,    setScheduleError]    = useState('');
-  const scheduleInputRef = useRef(null);
   const [banners,          setBanners]          = useState(DEFAULT_BANNERS);
   const [loading,          setLoading]          = useState(true);
   const [searchTerm,       setSearchTerm]       = useState('');
@@ -233,68 +232,13 @@ export default function Home() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── BANNER AUTO-SCROLL ───────────────────────────────────────────────────────
-  // The carousel is a real horizontal scroll-snap track (swipeable by hand),
-  // so "auto-advance" means programmatically scrolling it — not toggling
-  // opacity. We pause auto-advance for a few seconds after the person
-  // manually swipes, so it doesn't fight their thumb.
-  const bannerTrackRef = useRef(null);
-  const bannerPausedRef = useRef(false);
-  const bannerPauseTimerRef = useRef(null);
-
   useEffect(() => {
-    const t = setInterval(() => {
-      if (bannerPausedRef.current) return;
-      const track = bannerTrackRef.current;
-      if (!track || banners.length === 0) return;
-      const next = (currentSlide + 1) % banners.length;
-      const slideWidth = track.clientWidth;
-      track.scrollTo({ left: next * slideWidth, behavior: 'smooth' });
-      setCurrentSlide(next);
-    }, 5000);
+    const t = setInterval(
+      () => setCurrentSlide(p => (p + 1) % banners.length),
+      5000
+    );
     return () => clearInterval(t);
-  }, [banners.length, currentSlide]);
-
-  // Fires on every scroll tick (manual swipe or programmatic) — keeps the
-  // dot indicator in sync with whatever slide is actually centered.
-  const handleBannerScroll = () => {
-    const track = bannerTrackRef.current;
-    if (!track) return;
-    const slideWidth = track.clientWidth || 1;
-    const idx = Math.round(track.scrollLeft / slideWidth);
-    setCurrentSlide(idx);
-  };
-
-  // Manual swipe pauses auto-advance for 6s so it doesn't yank the carousel
-  // out from under the person's thumb mid-gesture.
-  const handleBannerTouchStart = () => {
-    bannerPausedRef.current = true;
-    if (bannerPauseTimerRef.current) clearTimeout(bannerPauseTimerRef.current);
-    bannerPauseTimerRef.current = setTimeout(() => { bannerPausedRef.current = false; }, 6000);
-  };
-
-  const goToBannerSlide = (i) => {
-    const track = bannerTrackRef.current;
-    if (!track) return;
-    track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' });
-    setCurrentSlide(i);
-  };
-
-  // Tap target for a banner: a specific vendor's store, an external/custom
-  // URL, or nothing (purely decorative). Vendor links and internal paths
-  // (e.g. "/category/food") use the router for fast SPA navigation; true
-  // external URLs (e.g. a WhatsApp group link) get a hard navigation since
-  // the router can't handle those.
-  const handleBannerTap = (b) => {
-    if (b.link_type === 'vendor' && b.link_target) {
-      router.push('/store/' + b.link_target);
-    } else if (b.link_type === 'url' && b.link_target) {
-      if (b.link_target.startsWith('/')) {
-        router.push(b.link_target);
-      } else {
-        document.location.assign(b.link_target);
-      }
-    }
-  };
+  }, [banners.length]);
 
   // ── DEV SHORTCUTS ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -341,7 +285,6 @@ export default function Home() {
   const addItem = (item, vendor) => {
     if (vendor.can_order_now === false) {
       setScheduleVendor(vendor);
-      setScheduleError('');
       setScheduleModal(true);
       return;
     }
@@ -388,6 +331,23 @@ export default function Home() {
     : [];
 
   const totalCartItems = cart.length;
+
+  // ── SEARCH TRACKING ──────────────────────────────────────────────────────────
+  // Debounced so we log one event per "search the user actually paused on",
+  // not one per keystroke — this is what answers "what are people searching
+  // for" without flooding the events table.
+  useEffect(() => {
+    if (!searchTerm.trim()) return;
+    const handle = setTimeout(() => {
+      track('search', {
+        searchQuery: searchTerm.trim(),
+        city: selectedCity,
+        meta: { resultCount: filteredVendors.length + searchProducts.length },
+      });
+    }, 600);
+    return () => clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchTerm]);
 
   // ── GPS BADGE: shows when city was auto-detected (not user-selected) ─────────
   const showGpsBadge = gpsCity && gpsCity === selectedCity && !localStorage.getItem('instadal_city');
@@ -530,18 +490,14 @@ export default function Home() {
           Black background for premium app-like contrast with the orange logo.
           All icon buttons updated to white-on-dark-glass style.
       ────────────────────────────────────────────────────────────────────────── */}
-      <header className="bg-black sticky top-0 z-40 px-4 flex items-center justify-between max-w-[600px] mx-auto border-b border-white/10 h-20 overflow-hidden">
+      <header className="bg-black sticky top-0 z-40 px-4 py-3 flex items-center justify-between max-w-[600px] mx-auto border-b border-white/10">
 
-        {/* Logo — sized to comfortably fill the header's fixed height
-            (h-20 = 80px) with a little breathing room, so it reads large
-            without ever spilling past the header's bottom edge regardless
-            of the source image's aspect ratio. overflow-hidden on the
-            header is the real safety net here. */}
+        {/* Logo */}
         <div
-          className="cursor-pointer shrink-0 h-full flex items-center"
+          className="cursor-pointer shrink-0 -my-2"
           onClick={() => { setSearchTerm(''); setSelectedCategory('All'); }}
         >
-          <img src="/logo.jpeg" alt="Instadal" className="h-16 w-auto object-contain" />
+          <img src="/logo.jpeg" alt="Instadal" className="h-24 w-auto object-contain" />
         </div>
 
         {/* City selector — shows GPS badge if auto-detected */}
@@ -628,71 +584,42 @@ export default function Home() {
           </div>
         )}
 
-        {/* Banner Carousel — real horizontal scroll-snap track (swipeable),
-            with auto-advance and tap-to-shop on banners that have a link. */}
-        <div className="relative w-full">
-          <div
-            ref={bannerTrackRef}
-            onScroll={handleBannerScroll}
-            onTouchStart={handleBannerTouchStart}
-            onMouseDown={handleBannerTouchStart}
-            className="flex w-full h-36 overflow-x-auto snap-x snap-mandatory rounded-3xl scrollbar-none"
-            style={{ scrollBehavior: 'smooth' }}
-          >
-            {banners.map((b) => {
-              const isClickable = (b.link_type === 'vendor' || b.link_type === 'url') && b.link_target;
-              return (
-                <div
-                  key={b.id}
-                  onClick={() => isClickable && handleBannerTap(b)}
-                  className={
-                    'relative w-full h-36 shrink-0 snap-center flex flex-col justify-center text-white overflow-hidden ' +
-                    (isClickable ? 'cursor-pointer' : '')
-                  }
-                >
-                  {b.image_url
-                    ? <img
-                        src={b.image_url}
-                        alt={b.title || 'Instadal'}
-                        draggable={false}
-                        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                        style={{ objectPosition: b.image_position || '50% 50%' }}
-                      />
-                    : <div className={'absolute inset-0 ' + (b.bg_class || 'bg-gradient-to-r from-orange-500 to-amber-600')} />
-                  }
-                  {/* Subtle bottom scrim so text/CTA stay legible over any image */}
-                  {(b.title || b.subtitle || isClickable) && (
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent pointer-events-none" />
-                  )}
-                  {(b.title || b.subtitle || isClickable) && (
-                    <div className="relative z-10 px-6 flex items-end justify-between gap-3 h-full pb-4 pt-4">
-                      <div className="min-w-0">
-                        {b.title && <p className="font-black text-lg leading-tight drop-shadow-sm">{b.title}</p>}
-                        {b.subtitle && <p className="text-xs mt-1 opacity-90 leading-snug">{b.subtitle}</p>}
-                      </div>
-                      {isClickable && (
-                        <span className="shrink-0 bg-white text-gray-900 text-[10px] font-black px-3 py-1.5 rounded-full whitespace-nowrap shadow-lg">
-                          {b.link_type === 'vendor' ? 'Shop now →' : 'View →'}
-                        </span>
-                      )}
-                    </div>
-                  )}
+        {/* Banner Carousel */}
+        <div className="relative w-full h-36 rounded-3xl overflow-hidden">
+          {banners.map((b, i) => (
+            <div
+              key={b.id}
+              className={
+                'absolute inset-0 flex flex-col justify-center text-white transition-opacity duration-700 overflow-hidden ' +
+                (i === currentSlide ? 'opacity-100 z-10' : 'opacity-0 z-0')
+              }
+            >
+              {b.image_url
+                ? <img
+                    src={b.image_url}
+                    alt={b.title || 'Instadal'}
+                    className="absolute inset-0 w-full h-full object-cover"
+                    style={{ objectPosition: b.image_position || '50% 50%' }}
+                  />
+                : <div className={'absolute inset-0 ' + (b.bg_class || 'bg-gradient-to-r from-orange-500 to-amber-600')} />
+              }
+              {(b.title || b.subtitle) && (
+                <div className="relative z-10 px-6">
+                  {b.title && <p className="font-black text-lg leading-tight drop-shadow-sm">{b.title}</p>}
+                  {b.subtitle && <p className="text-xs mt-1 opacity-90 leading-snug">{b.subtitle}</p>}
                 </div>
-              );
-            })}
-          </div>
-
-          {banners.length > 1 && (
-            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex gap-1.5 z-20">
-              {banners.map((_, i) => (
-                <button
-                  key={i}
-                  onClick={() => goToBannerSlide(i)}
-                  className={'rounded-full transition-all ' + (i === currentSlide ? 'bg-white w-3 h-1.5' : 'bg-white/40 w-1.5 h-1.5')}
-                />
-              ))}
+              )}
             </div>
-          )}
+          ))}
+          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex gap-1.5 z-20">
+            {banners.map((_, i) => (
+              <button
+                key={i}
+                onClick={() => setCurrentSlide(i)}
+                className={'rounded-full transition-all ' + (i === currentSlide ? 'bg-white w-3 h-1.5' : 'bg-white/40 w-1.5 h-1.5')}
+              />
+            ))}
+          </div>
         </div>
 
         {/* Search */}
@@ -724,7 +651,7 @@ export default function Home() {
             {categories.map(cat => (
               <button
                 key={cat}
-                onClick={() => setSelectedCategory(cat)}
+                onClick={() => { setSelectedCategory(cat); track('click', { targetType: 'category', targetName: cat, city: selectedCity }); }}
                 className={
                   'text-xs font-black px-4 py-2 rounded-full whitespace-nowrap transition-colors ' +
                   (selectedCategory === cat
@@ -834,9 +761,9 @@ export default function Home() {
                     <div
                       key={v.id}
                       onClick={() => {
+                        track('click', { targetType: 'vendor', targetId: v.id, targetName: v.name, city: selectedCity, meta: { status: v.status } });
                         if (isClosed) {
                           setScheduleVendor(v);
-                          setScheduleError('');
                           setScheduleModal(true);
                         } else {
                           router.push('/store/' + v.id);
@@ -989,36 +916,18 @@ export default function Home() {
                 <input
                   type="datetime-local"
                   id="schedule-datetime-input"
-                  ref={scheduleInputRef}
                   min={new Date(Date.now() + 15 * 60000).toISOString().slice(0, 16)}
-                  onChange={() => setScheduleError('')}
-                  onClick={(e) => { if (e.target.showPicker) { try { e.target.showPicker(); } catch {} } }}
-                  className={
-                    'w-full bg-gray-50 border rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none transition-colors ' +
-                    (scheduleError ? 'border-red-300 focus:border-red-400' : 'border-gray-200 focus:border-orange-300')
-                  }
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-orange-300"
                 />
-                {scheduleError && (
-                  <p className="text-[10px] font-bold text-red-500 mt-1.5">{scheduleError}</p>
-                )}
               </div>
 
               <button
                 onClick={() => {
-                  const input = scheduleInputRef.current;
+                  const input = document.getElementById('schedule-datetime-input');
                   const val = input ? input.value : '';
-                  if (!val) {
-                    setScheduleError('Pick a delivery date and time first — tap the box above.');
-                    return;
-                  }
-                  try {
-                    localStorage.setItem('instadal_scheduled_for', new Date(val).toISOString());
-                    localStorage.setItem('instadal_scheduled_vendor', scheduleVendor.name);
-                  } catch {
-                    // Storage can fail in some restrictive PWA/webview contexts —
-                    // don't let that silently block the customer from browsing.
-                  }
-                  setScheduleError('');
+                  if (!val) return;
+                  localStorage.setItem('instadal_scheduled_for', new Date(val).toISOString());
+                  localStorage.setItem('instadal_scheduled_vendor', scheduleVendor.name);
                   setScheduleModal(false);
                   setScheduleVendor(null);
                   router.push('/store/' + scheduleVendor.id);
