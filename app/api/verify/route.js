@@ -1,3 +1,4 @@
+export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 
 // Fix 2: This endpoint was a public proxy to Paystack using our secret key.
