@@ -227,7 +227,9 @@ function OrdersContent() {
       <div className="min-h-screen bg-white">
         <div className="max-w-[600px] mx-auto px-4 py-8 space-y-6">
           <div className="text-center space-y-3 pt-4">
-            <div className="text-5xl">🎉</div>
+            <div className="flex justify-center">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            </div>
             <h1 className="font-black text-2xl text-gray-950">Order Confirmed!</h1>
             <p className="text-gray-500 text-sm">Estimated delivery: ~30 minutes</p>
           </div>
