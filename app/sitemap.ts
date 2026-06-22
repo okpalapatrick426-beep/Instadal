@@ -1,4 +1,6 @@
-export default function sitemap() {
+import { MetadataRoute } from 'next';
+
+export default function sitemap(): MetadataRoute.Sitemap {
   const cities = [
     'lagos', 'abuja', 'port-harcourt', 'kano', 'ibadan', 'benin-city',
     'kaduna', 'enugu', 'onitsha', 'owerri', 'awka', 'warri', 'jos',
@@ -8,13 +10,6 @@ export default function sitemap() {
     'umuahia', 'abakaliki', 'ado-ekiti',
   ];
 
-  const cityPages = cities.map((city) => ({
-    url: `https://instadal.vercel.app/delivery/${city}`,
-    lastModified: new Date(),
-    changeFrequency: 'weekly',
-    priority: 0.7,
-  }));
-
   return [
     {
       url: 'https://instadal.vercel.app',
@@ -22,7 +17,11 @@ export default function sitemap() {
       changeFrequency: 'daily',
       priority: 1,
     },
-
-    ...cityPages,
+    ...cities.map((city) => ({
+      url: `https://instadal.vercel.app/delivery/${city}`,
+      lastModified: new Date(),
+      changeFrequency: 'weekly' as const,
+      priority: 0.7,
+    })),
   ];
 }
