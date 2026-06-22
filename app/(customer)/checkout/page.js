@@ -75,7 +75,7 @@ export default function CheckoutPage() {
   const { cart, updateCart } = useCart();
 
   const [isLoading,  setIsLoading]  = useState(false);
-  const [city,       setCity]       = useState('Port Harcourt');
+  const [city,       setCity]       = useState('Awka');
   const [form,       setForm]       = useState({ name: '', email: '', phone: '', address: '' });
   const [formErrors, setFormErrors] = useState({});
   const [nickname,   setNickname]   = useState('');
@@ -166,6 +166,12 @@ export default function CheckoutPage() {
               a.state || '',
             ].filter(Boolean);
             const readable = parts.join(', ');
+            // Update city from actual GPS location
+            const detectedCity = a.city || a.town || a.county;
+            if (detectedCity) {
+              setCity(detectedCity);
+              localStorage.setItem('instadal_city', detectedCity);
+            }
             if (readable) {
               setGpsAddress(readable);
               setAddressMode('gps');
@@ -605,9 +611,13 @@ export default function CheckoutPage() {
           <LocationPicker
             initialCoords={customerCoords}
             onClose={() => setShowPicker(false)}
-            onConfirm={({ lat, lng, address }) => {
+            onConfirm={({ lat, lng, address, city: pickedCity }) => {
               setCustomerCoords({ lat, lng });
               setForm(f => ({ ...f, address }));
+              if (pickedCity) {
+                setCity(pickedCity);
+                localStorage.setItem('instadal_city', pickedCity);
+              }
               if (addressMode === 'gps') {
                 setGpsAddress(address);
               }
