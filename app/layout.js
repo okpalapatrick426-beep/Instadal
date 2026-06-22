@@ -1,5 +1,6 @@
 import { CartProvider } from './CartContext';
 import ServiceWorkerRegistrar from './components/ServiceWorkerRegistrar';
+import AnalyticsTracker from './components/AnalyticsTracker';
 import './globals.css';
 
 export const metadata = {
@@ -38,7 +39,7 @@ export const metadata = {
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
-    statusBarStyle: 'black-translucent',
+    statusBarStyle: 'default',
     title: 'Instadal',
   },
 };
@@ -46,11 +47,12 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body style={{ backgroundColor: '#000000' }}>
+      <body>
         <CartProvider>
           {children}
         </CartProvider>
         <ServiceWorkerRegistrar />
+        <AnalyticsTracker />
       </body>
     </html>
   );
