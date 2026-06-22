@@ -1,97 +1,163 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { getVendorId } from '@/lib/checkMerchant';
 
-// GET — fetch order slices for this vendor
-// ?markSeen=1  → mark sent→seen (only on first load, not on every Realtime-triggered refetch)
-export async function GET(req) {
-  const vendorId = await getVendorId();
-  if (!vendorId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const { searchParams } = new URL(req.url);
-  const markSeen = searchParams.get('markSeen') === '1';
-
-  const { data: slices, error } = await supabase
-    .from('order_slices')
-    .select('*, orders(customer_name, customer_phone, delivery_address, city, created_at, order_code)')
-    .eq('vendor_id', vendorId)
-    .order('created_at', { ascending: false });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  // Mark sent → seen only when explicitly requested (initial page load)
-  // Realtime handles subsequent updates — no DB write on every request
-  if (markSeen) {
-    const unseenIds = (slices || []).filter(s => s.status === 'sent').map(s => s.id);
-    if (unseenIds.length > 0) {
-      await supabase
-        .from('order_slices')
-        .update({ status: 'seen', seen_at: new Date().toISOString() })
-        .in('id', unseenIds);
-
-      slices.forEach(s => {
-        if (unseenIds.includes(s.id)) {
-          s.status  = 'seen';
-          s.seen_at = new Date().toISOString();
-        }
-      });
-    }
-  }
-
-  return NextResponse.json({ slices: slices || [] });
+function generateOrderCode() {
+  const ts   = Date.now().toString(36).toUpperCase();
+  const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
+  return `INS-${ts}-${rand}`;
 }
 
-// PATCH — vendor actions: confirm / ready / issue
-export async function PATCH(req) {
-  const vendorId = await getVendorId();
-  if (!vendorId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+function buildWhatsAppMessage(order) {
+  const items   = order.items || [];
+  const summary = items.length > 0
+    ? items.map(i => `  • ${i.quantity || 1}x ${i.name} — ₦${Number((i.price || 0) * (i.quantity || 1)).toLocaleString()}`).join('\n')
+    : '  • (no items)';
 
-  const { sliceId, action, note } = await req.json();
+  return [
+    `✅ *Order Confirmed — Instadal*`,
+    ``,
+    `Hi ${order.customer_name || 'there'}! Your order is confirmed and being processed.`,
+    ``,
+    `🧾 *Order Code:* ${order.order_code}`,
+    ``,
+    `🛒 *Your Items:*`,
+    summary,
+    ``,
+    `💰 *Total Paid:* ₦${Number(order.total_amount).toLocaleString()}`,
+    `📍 *Deliver to:* ${order.delivery_address}`,
+    `⏱ *Estimated Delivery:* ~30 minutes`,
+    ``,
+    `Track your order: ${process.env.NEXT_PUBLIC_APP_URL || 'https://instadal.vercel.app'}/orders`,
+    ``,
+    `Need help? Reply to this message. — Instadal Team`,
+  ].join('\n');
+}
 
-  const statusMap = { confirm: 'confirmed', ready: 'ready', issue: 'issue' };
-  const newStatus = statusMap[action];
-  if (!newStatus) return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+// ─────────────────────────────────────────────────────────────────────────────
+// SECURITY HISTORY — read before touching this file:
+//
+// This route used to take customerName/email/phone, items, subtotal,
+// deliveryFee, total, nickname, vendorIds, and scheduledFor straight from
+// the request body, only checking that the client's claimed `total` matched
+// what Paystack actually charged. But the charged amount was ALSO set by
+// the client (via /api/checkout), and item prices were never checked
+// against the product catalog at all — someone could pay a token amount
+// and still get an order created for whatever expensive items they listed.
+//
+// FIX: /api/checkout now writes the verified items/subtotal/delivery_fee/
+// scheduling info into the Paystack transaction's metadata at creation time
+// (server-side, from the database). This endpoint reads the order's
+// contents from THAT metadata — which only our server could have set —
+// rather than from whatever the client sends here. `reference` is the only
+// thing that needs to come from the client. This mirrors exactly what
+// /api/webhook already does (the two paths must agree, since either one
+// might be the one that actually creates the order).
+// ─────────────────────────────────────────────────────────────────────────────
 
-  // Verify slice belongs to this vendor
-  const { data: slice } = await supabase
-    .from('order_slices')
-    .select('id, vendor_id, order_id')
-    .eq('id', sliceId)
+export async function POST(req) {
+  const body = await req.json();
+  const { reference } = body;
+
+  if (!reference) return NextResponse.json({ error: 'No reference' }, { status: 400 });
+
+  const { data: existing } = await supabase
+    .from('orders')
+    .select('*')
+    .eq('paystack_reference', reference)
     .single();
 
-  if (!slice || slice.vendor_id !== vendorId) {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (existing) {
+    return NextResponse.json({ success: true, order: existing, alreadySaved: true });
   }
 
-  const updates = { status: newStatus };
-  if (action === 'confirm') updates.confirmed_at = new Date().toISOString();
-  if (action === 'ready')   updates.ready_at     = new Date().toISOString();
-  if (action === 'issue' && note) updates.issue_note = note;
+  const paystackRes  = await fetch('https://api.paystack.co/transaction/verify/' + reference, {
+    headers: { Authorization: 'Bearer ' + process.env.PAYSTACK_SECRET_KEY },
+  });
+  const paystackData = await paystackRes.json();
 
-  const { error } = await supabase
-    .from('order_slices')
-    .update(updates)
-    .eq('id', sliceId);
+  if (!paystackData.status || !paystackData.data || paystackData.data.status !== 'success') {
+    return NextResponse.json({ error: 'Payment not verified' }, { status: 402 });
+  }
+
+  const { amount, metadata } = paystackData.data;
+  if (!metadata || !Array.isArray(metadata.cart_items)) {
+    // Should never happen for transactions created via our own /api/checkout,
+    // but guard against malformed/foreign references rather than falling
+    // back to trusting the request body.
+    return NextResponse.json({ error: 'Order details missing from transaction' }, { status: 422 });
+  }
+
+  const items        = metadata.cart_items;
+  const totalAmount  = (amount || 0) / 100; // what was actually charged — source of truth
+  const subtotal     = typeof metadata.subtotal === 'number' ? metadata.subtotal : items.reduce((s, i) => s + (i.price || 0) * (i.quantity || 1), 0);
+  const deliveryFee  = typeof metadata.delivery_fee === 'number' ? metadata.delivery_fee : Math.max(0, totalAmount - subtotal);
+
+  const scheduledForTs = metadata.scheduled_for ? new Date(metadata.scheduled_for).toISOString() : null;
+  const orderCode = generateOrderCode();
+
+  const pendingOrder = {
+    customer_name: metadata.customer_name,
+    customer_phone: metadata.customer_phone,
+    delivery_address: metadata.delivery_address,
+    total_amount: totalAmount,
+    order_code: orderCode,
+    items,
+  };
+  const whatsappMessage = buildWhatsAppMessage(pendingOrder);
+
+  const { data: order, error } = await supabase
+    .from('orders')
+    .insert({
+      customer_name:            metadata.customer_name      || '',
+      customer_email:           metadata.customer_email     || '',
+      customer_phone:           metadata.customer_phone     || '',
+      delivery_address:         metadata.delivery_address   || '',
+      city:                     metadata.city                || 'Port Harcourt',
+      total_amount:             totalAmount,
+      paystack_reference:       reference,
+      status:                   'pending',
+      items:                    items,
+      order_code:               orderCode,
+      nickname:                 metadata.nickname           || null,
+      vendor_ids:               metadata.vendor_ids || [],
+      is_scheduled:             !!(scheduledForTs),
+      scheduled_for:            scheduledForTs,
+      scheduled_status:         scheduledForTs ? 'waiting' : null,
+      pending_whatsapp_message: whatsappMessage,
+    })
+    .select()
+    .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // If all slices confirmed → order = confirmed
-  if (action === 'confirm') {
-    const { data: allSlices } = await supabase
-      .from('order_slices').select('status').eq('order_id', slice.order_id);
-    if (allSlices?.every(s => s.status === 'confirmed' || s.status === 'ready')) {
-      await supabase.from('orders').update({ status: 'confirmed' }).eq('id', slice.order_id);
-    }
+  return NextResponse.json({ success: true, order, subtotal, deliveryFee });
+}
+
+export async function GET(req) {
+  const { searchParams } = new URL(req.url);
+  const email    = searchParams.get('email');
+  const phone    = searchParams.get('phone');
+  const id       = searchParams.get('id');
+  const nickname = searchParams.get('nickname');
+
+  if (id) {
+    const { data: order } = await supabase.from('orders').select('id, status').eq('id', id).single();
+    return NextResponse.json({ order: order || null });
   }
 
-  // If all slices ready → order = ready (admin pickup signal)
-  if (action === 'ready') {
-    const { data: allSlices } = await supabase
-      .from('order_slices').select('status').eq('order_id', slice.order_id);
-    if (allSlices?.every(s => s.status === 'ready')) {
-      await supabase.from('orders').update({ status: 'ready' }).eq('id', slice.order_id);
-    }
+  if (nickname) {
+    const { data: orders, error } = await supabase.from('orders').select('*').eq('nickname', nickname.toLowerCase().trim()).order('created_at', { ascending: false }).limit(20);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ orders: orders || [] });
   }
 
-  return NextResponse.json({ success: true });
+  if (!email && !phone) return NextResponse.json({ error: 'Nickname, email, or phone required' }, { status: 400 });
+
+  let query = supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(20);
+  if (email) query = query.eq('customer_email', email);
+  else if (phone) query = query.eq('customer_phone', phone);
+
+  const { data: orders, error } = await query;
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ orders: orders || [] });
 }
