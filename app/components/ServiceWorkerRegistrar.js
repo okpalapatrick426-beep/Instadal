@@ -85,7 +85,6 @@ export default function ServiceWorkerRegistrar() {
         }, 2000);
       }
     }
-    }
     setShowBanner(false);
     setInstallPrompt(null);
   };
