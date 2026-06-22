@@ -78,9 +78,22 @@ export default function ServiceWorkerRegistrar() {
     const { outcome } = await installPrompt.userChoice;
     if (outcome === 'accepted') {
       setInstalled(true);
+      // Request push notification permission after install acceptance
+      if ('Notification' in window && Notification.permission === 'default') {
+        setTimeout(() => {
+          Notification.requestPermission();
+        }, 2000);
+      }
+    }
     }
     setShowBanner(false);
     setInstallPrompt(null);
+  };
+
+  const handleEnableNotifications = async () => {
+    if ('Notification' in window) {
+      await Notification.requestPermission();
+    }
   };
 
   const handleDismiss = () => {
@@ -124,8 +137,8 @@ export default function ServiceWorkerRegistrar() {
           </button>
         </div>
 
-        {/* Install button */}
-        <div className="px-4 pb-4">
+        {/* Buttons */}
+        <div className="px-4 pb-4 flex flex-col gap-2">
           <button
             onClick={handleInstall}
             className="w-full bg-orange-500 hover:bg-orange-400 text-white font-black text-xs py-2.5 rounded-xl transition-colors flex items-center justify-center gap-2"
@@ -138,6 +151,18 @@ export default function ServiceWorkerRegistrar() {
             </svg>
             Install App — It&apos;s Free
           </button>
+          {'Notification' in (typeof window !== 'undefined' ? window : {}) && typeof Notification !== 'undefined' && Notification.permission === 'default' && (
+            <button
+              onClick={handleEnableNotifications}
+              className="w-full bg-gray-800 hover:bg-gray-700 text-gray-300 font-bold text-xs py-2 rounded-xl transition-colors flex items-center justify-center gap-2"
+            >
+              <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+              </svg>
+              Enable order notifications
+            </button>
+          )}
         </div>
       </div>
     </div>
