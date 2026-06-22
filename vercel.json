@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/admin/alerts",
+      "schedule": "*/5 * * * *"
+    }
+  ]
+}
