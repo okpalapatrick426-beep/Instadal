@@ -169,9 +169,15 @@ function OrderCard({ order, isNew, expanded, onToggle, onPush, onStatus, onWhats
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className={`text-[10px] font-black uppercase ${SLICE_COLORS[slice.status]||'text-gray-500'}`}>{slice.status}</span>
-                      {(slice.status==='sent'||slice.status==='seen') && (
-                        <button onClick={()=>onChase(slice)} className="text-[10px] font-black text-green-400 bg-green-900/30 px-2 py-1 rounded-lg">Chase</button>
-                      )}
+                      <div className="flex gap-1.5 items-center">
+                        {(slice.status==='sent'||slice.status==='seen') && (
+                          <button onClick={()=>onChase(slice)} className="text-[10px] font-black text-green-400 bg-green-900/30 px-2 py-1 rounded-lg">Chase</button>
+                        )}
+                        {slice.pending_vendor_wa_link && (slice.status==='sent'||slice.status==='seen') && (
+                          <a href={slice.pending_vendor_wa_link} target="_blank" rel="noopener noreferrer"
+                            className="text-[10px] font-black text-green-300 bg-green-900/20 border border-green-800/30 px-2 py-1 rounded-lg">WA Order</a>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
