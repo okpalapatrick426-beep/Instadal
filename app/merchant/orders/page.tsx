@@ -250,9 +250,15 @@ export default function MerchantOrders() {
       </header>
 
       <main className="max-w-2xl mx-auto px-4 py-5 space-y-5">
-        <div>
-          <h1 className="text-xl font-black">My Orders</h1>
-          <p className="text-gray-500 text-xs mt-0.5">{slices.length} total · {filtered.length} shown</p>
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-xl font-black">My Orders</h1>
+            <p className="text-gray-500 text-xs mt-0.5">{slices.length} total · {filtered.length} shown</p>
+          </div>
+          <button onClick={() => router.push('/merchant/orders/history')}
+            className="text-xs font-black text-gray-400 bg-gray-900 border border-gray-800 hover:border-gray-600 px-3 py-2 rounded-xl transition-colors">
+            History →
+          </button>
         </div>
 
         {/* Filter tabs */}
