@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { supabase } from '@/lib/supabase';
+import { sendWA } from '@/lib/whatsapp';
 
 function generateOrderCode() {
   const ts   = Date.now().toString(36).toUpperCase();
@@ -9,63 +10,68 @@ function generateOrderCode() {
   return `INS-${ts}-${rand}`;
 }
 
-// ── Notify YOU (admin) on WhatsApp via CallMeBot (free, no API approval) ─────
-// One-time setup: Send "I allow callmebot to send me messages" to +34 644 59 78 64 on WhatsApp
-// Then add CALLMEBOT_PHONE and CALLMEBOT_APIKEY to your Vercel env vars
-async function notifyAdminWhatsApp(order) {
-  const phone  = process.env.CALLMEBOT_PHONE;   // your WA number e.g. 2348012345678
-  const apiKey = process.env.CALLMEBOT_APIKEY;  // key CallMeBot sends you after activation
-  if (!phone || !apiKey) return;
+function fmt(n: number) { return `₦${Number(n).toLocaleString('en-NG')}`; }
 
-  const items   = (order.items || []);
-  const summary = items.map(i => `${i.quantity || 1}x ${i.name}`).join(', ');
-  const message = [
-    `🛵 *NEW ORDER — Instadal*`,
-    `📦 ${order.order_code}`,
-    `👤 ${order.customer_name} · ${order.customer_phone}`,
+async function notifyAdmin(order: any) {
+  const adminPhone = process.env.WA_ADMIN_PHONE;
+  if (!adminPhone) return;
+
+  const items   = order.items || [];
+  const summary = items.map((i: any) => `• ${i.quantity || 1}× ${i.name} — ${fmt(i.price * (i.quantity || 1))}`).join('\n');
+
+  const msg = [
+    `🛎 *New Order — Instadal*`,
+    ``,
+    `📦 *${order.order_code}*`,
+    `👤 ${order.customer_name}`,
+    `📞 ${order.customer_phone}`,
     `📍 ${order.delivery_address}, ${order.city}`,
-    `🛒 ${summary}`,
-    `💰 ₦${Number(order.total_amount).toLocaleString()}`,
-    `🔗 instadal.vercel.app/admin/orders`,
+    ``,
+    `🛒 *Items:*`,
+    summary,
+    ``,
+    `💰 *Total: ${fmt(order.total_amount)}*`,
+    ``,
+    `Reply *a_orders* to see all active orders.`,
+    `Reply *push [n]* after typing a_orders to dispatch.`,
   ].join('\n');
 
-  const url = `https://api.callmebot.com/whatsapp.php?phone=${phone}&text=${encodeURIComponent(message)}&apikey=${apiKey}`;
-  try { await fetch(url); } catch (e) { console.error('CallMeBot error:', e); }
+  await sendWA(adminPhone, msg);
 }
 
-// ── Save pending WA confirmation message for customer (admin sends with 1 click) ──
-async function scheduleCustomerWhatsApp(order) {
+async function notifyCustomer(order: any) {
   if (!order.customer_phone) return;
 
-  const items   = (order.items || []);
-  const summary = items.map(i => `${i.quantity || 1}x ${i.name}`).join(', ');
-  const message = [
-    `✅ *Order Confirmed — Instadal*`,
+  const items   = order.items || [];
+  const summary = items.map((i: any) => `• ${i.quantity || 1}× ${i.name}`).join('\n');
+  const appUrl  = process.env.NEXT_PUBLIC_APP_URL || 'https://instadal.vercel.app';
+
+  const msg = [
+    `✅ *Order Received — Instadal*`,
     ``,
-    `Hi ${order.customer_name || 'there'}! Your order has been received.`,
+    `Hi ${order.customer_name || 'there'}! We got your order.`,
     ``,
-    `📦 *Order:* ${order.order_code}`,
-    `🛒 *Items:* ${summary}`,
-    `💰 *Total:* ₦${Number(order.total_amount).toLocaleString()}`,
-    `📍 *Delivery to:* ${order.delivery_address}`,
-    `⏱ *Est. delivery:* ~30–45 minutes`,
+    `📦 *Order Code:* ${order.order_code}`,
     ``,
-    `Track your order: ${process.env.NEXT_PUBLIC_APP_URL || 'https://instadal.vercel.app'}/orders`,
+    `🛒 *Items:*`,
+    summary,
     ``,
-    `Questions? Reply to this message.`,
+    `💰 *Total: ${fmt(order.total_amount)}*`,
+    `📍 *Deliver to:* ${order.delivery_address}`,
+    `⏱ *Est. delivery:* 30–45 minutes`,
+    ``,
+    `Type *track* here to check your order status anytime.`,
+    `Or visit: ${appUrl}/orders`,
   ].join('\n');
 
-  await supabase
-    .from('orders')
-    .update({ pending_whatsapp_message: message })
-    .eq('id', order.id);
+  await sendWA(order.customer_phone, msg);
 }
 
 export async function POST(req: NextRequest) {
   const signature = req.headers.get('x-paystack-signature');
   const body      = await req.text();
 
-  const hmac = crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY);
+  const hmac = crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY!);
   const hash = hmac.update(body).digest('hex');
 
   let validSignature = false;
@@ -74,9 +80,7 @@ export async function POST(req: NextRequest) {
       Buffer.from(hash,      'hex'),
       Buffer.from(signature, 'hex')
     );
-  } catch {
-    validSignature = false; // Buffer.from throws if hex strings have different lengths
-  }
+  } catch { validSignature = false; }
 
   if (!validSignature) {
     return NextResponse.json({ message: 'Invalid signature' }, { status: 400 });
@@ -94,24 +98,24 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (!existing && metadata) {
-      const orderCode = generateOrderCode();
-      const scheduledForTs = metadata.scheduled_for ? new Date(metadata.scheduled_for).toISOString() : null;
+      const orderCode        = generateOrderCode();
+      const scheduledForTs   = metadata.scheduled_for ? new Date(metadata.scheduled_for).toISOString() : null;
 
       const { data: newOrder, error } = await supabase
         .from('orders')
         .insert({
-          customer_name:      metadata.customer_name     || '',
-          customer_email:     metadata.customer_email    || '',
-          customer_phone:     metadata.customer_phone    || '',
-          delivery_address:   metadata.delivery_address  || '',
-          city:               metadata.city              || 'Awka',
+          customer_name:      metadata.customer_name    || '',
+          customer_email:     metadata.customer_email   || '',
+          customer_phone:     metadata.customer_phone   || '',
+          delivery_address:   metadata.delivery_address || '',
+          city:               metadata.city             || 'Awka',
           total_amount:       (amount || 0) / 100,
           paystack_reference: reference,
           status:             'pending',
-          items:              metadata.cart_items        || [],
+          items:              metadata.cart_items       || [],
           order_code:         orderCode,
-          nickname:           metadata.nickname          || null,
-          vendor_ids:         metadata.vendor_ids        || [],
+          nickname:           metadata.nickname         || null,
+          vendor_ids:         metadata.vendor_ids       || [],
           is_scheduled:       !!(scheduledForTs),
           scheduled_for:      scheduledForTs,
           scheduled_status:   scheduledForTs ? 'waiting' : null,
@@ -120,10 +124,9 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (!error && newOrder) {
-        // Fire both in parallel
         await Promise.all([
-          notifyAdminWhatsApp(newOrder),
-          scheduleCustomerWhatsApp(newOrder),
+          notifyAdmin(newOrder),
+          notifyCustomer(newOrder),
         ]);
       }
     }
