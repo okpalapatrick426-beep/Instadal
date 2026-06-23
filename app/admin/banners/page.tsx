@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
+
 const BG_OPTIONS = [
   { label: 'Orange → Amber',    value: 'bg-gradient-to-r from-orange-500 to-amber-600' },
   { label: 'Blue → Indigo',     value: 'bg-gradient-to-r from-blue-600 to-indigo-700' },
