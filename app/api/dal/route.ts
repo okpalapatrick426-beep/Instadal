@@ -5,123 +5,134 @@ import { getVendorsWithProducts } from '@/lib/storefrontData';
 import { isRateLimited, getClientIp } from '@/lib/rateLimit';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DAL API PROXY — GROQ EDITION, WITH TOOL-CALLING + CHAT LOGGING
+// DAL API — GROQ + PIDGIN + VOICE + TRENDING + PERSONALIZATION CONTEXT
 //
-//   Browser (DalWidget.js) → POST /api/dal → Groq API → back to browser
-//                                          ↘ logs both turns to dal_chat_logs
-//
-// SECURITY HISTORY — read before touching this file:
-// This route used to take a `vendors` array straight from the request body
-// and trust it both for what Dal told the user was on the menu AND for
-// resolving build_order tool calls into actual cart items/prices/status.
-// The "server-side enforcement" of vendor open/closed status (see
-// buildProductLookup below) was enforcing against that SAME client-supplied
-// data — so a crafted request could claim can_order_now: true for a closed
-// vendor with a fabricated low price, and both the menu Dal describes and
-// the order it builds would be wrong in the attacker's favor. FIX: vendors,
-// their menus, prices, and status are now fetched fresh from the database
-// by city on every request, via the same helper /api/storefront uses. The
-// client can no longer say what's on the menu, what it costs, or whether a
-// vendor is open.
-//
-// PERSONALITY NOTE (read this before changing the prompt):
-//   Dal is positioned as a warm, food-savvy companion who understands
-//   nutrition, mood, and decision fatigue — NOT a licensed dietitian or
-//   therapist. This boundary is intentional and safety-critical:
-//     - Dal can discuss nutrition in general, common-sense terms (more
-//       protein, less oil, lighter options) based on what's actually on
-//       the menu and what the user tells it.
-//     - Dal must NOT give specific medical/clinical advice (e.g. for
-//       diabetes, kidney disease, pregnancy-specific restrictions) — it
-//       should gently suggest the user check with a doctor for anything
-//       that sounds medical, rather than guessing.
-//     - Dal can be warm and notice emotional cues (stress, tiredness,
-//       celebration) and respond with thoughtful food suggestions, but it
-//       must not position itself as emotional/mental health support. If a
-//       user seems to be in real distress, Dal should respond with care
-//       and gently suggest talking to someone they trust — not try to
-//       handle it itself.
-//   This keeps Dal genuinely useful and warm without overstepping into
-//   territory that could cause real harm if it gets something wrong.
+// New in this version:
+//   - Pidgin/Igbo-English understood natively (Llama 3.3 70B handles this)
+//   - Trending context injected so Dal can say "jollof rice is trending tonight"
+//   - Personalization: if phone passed, Dal knows their usual order
+//   - Voice: transcript from /api/voice is sent as a regular user message
+//   - Combo suggestions: "people who buy shawarma also get coke"
+//   - Smart search: natural language price + mood filters
 // ─────────────────────────────────────────────────────────────────────────────
 
 const GROQ_MODEL = 'llama-3.3-70b-versatile';
 
-function buildSystemPrompt(vendors, city, locationSource, closedCount) {
+async function getTrendingContext(city: string): Promise<string> {
+  try {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: orders } = await supabase
+      .from('orders')
+      .select('items')
+      .eq('city', city)
+      .gte('created_at', weekAgo)
+      .in('status', ['delivered', 'confirmed', 'ready'])
+      .limit(200);
+
+    const freq: Record<string, { name: string; count: number }> = {};
+    (orders || []).forEach(o => {
+      (o.items || []).forEach((i: any) => {
+        const k = i.name;
+        if (!freq[k]) freq[k] = { name: i.name, count: 0 };
+        freq[k].count++;
+      });
+    });
+
+    const top = Object.values(freq).sort((a, b) => b.count - a.count).slice(0, 3);
+    if (top.length === 0) return '';
+    return `\n\nTRENDING THIS WEEK IN ${city.toUpperCase()}: ${top.map(t => `${t.name} (ordered ${t.count}× recently)`).join(', ')}. Mention these naturally when relevant.`;
+  } catch { return ''; }
+}
+
+async function getPersonalizationContext(phone: string, city: string): Promise<string> {
+  if (!phone) return '';
+  try {
+    const { data: orders } = await supabase
+      .from('orders')
+      .select('items, delivery_address')
+      .eq('customer_phone', phone)
+      .order('created_at', { ascending: false })
+      .limit(10);
+
+    if (!orders || orders.length === 0) return '';
+
+    const freq: Record<string, { name: string; count: number }> = {};
+    orders.forEach(o => {
+      (o.items || []).forEach((i: any) => {
+        if (!freq[i.name]) freq[i.name] = { name: i.name, count: 0 };
+        freq[i.name].count++;
+      });
+    });
+    const usual = Object.values(freq).sort((a, b) => b.count - a.count)[0];
+    const savedAddr = orders[0]?.delivery_address;
+
+    let ctx = `\n\nCUSTOMER HISTORY: This is a returning customer (${orders.length} previous orders).`;
+    if (usual && usual.count >= 2) ctx += ` Their most ordered item is "${usual.name}" (ordered ${usual.count}× before) — you can warmly ask if they want their usual.`;
+    if (savedAddr) ctx += ` Their usual delivery address is "${savedAddr}".`;
+    return ctx;
+  } catch { return ''; }
+}
+
+function buildSystemPrompt(vendors: any[], city: string, locationSource: string, closedCount: number, trendingCtx: string, personalCtx: string) {
   const noVendorsAvailable = !vendors || vendors.length === 0;
   const allClosedRightNow  = noVendorsAvailable && closedCount > 0;
 
   const vendorBlock = noVendorsAvailable
-    ? (
-        allClosedRightNow
-          ? 'There are vendors registered in ' + (city || 'this city') + ', but ALL of them are currently outside their operating hours (closed right now, not permanently gone). Be specific and honest about this: tell the user it is a time-of-day thing and they are genuinely closed right now, not that there is "nothing available in this area." Do not vaguely suggest trying a different zone unless they ask — the real fix here is just waiting for opening hours, which you do not know exactly, so suggest checking back later today.'
-          : 'There are no vendors registered in ' + (city || 'this city') + ' at all yet — this is a coverage gap, not a temporary closure. Tell the user honestly that Instadal does not have vendors set up there yet, and suggest trying a different delivery zone if they have one nearby, or checking back as Instadal expands.'
-      )
-    : vendors
-        .map((v) => {
-          const products = (v.products || []).slice(0, 10);
-          const lines = products
-            .map((p) => {
-              const price = p.customer_price || 0;
-              const desc = p.description ? ' — ' + p.description.slice(0, 80) : '';
-              return '  - [' + p.id + '] ' + p.name + ': \u20a6' + price.toLocaleString() + desc;
-            })
-            .join('\n');
-          const prep    = v.prep_time_minutes || 25;
-          const status  = v.status || 'open';
-          let statusNote = '';
-          if (status === 'closed') {
-            statusNote = ' [CLOSED right now, opens at ' + (v.opens_at || '8:00') + '. Do NOT call build_order for this vendor — instead offer to help the user schedule an order for when it reopens.]';
-          } else if (status === 'closing_soon') {
-            statusNote = ' [CLOSING SOON — past the cutoff for new immediate orders. You can suggest scheduling for tomorrow or later instead of ordering right now.]';
-          }
-          return (
-            '\n**' + v.name + '**' + statusNote + ' (vendor id: ' + v.id + ', ' + v.category + ', ' +
-            prep + '-' + (prep + 15) + ' min):\n' + lines
-          );
-        })
-        .join('\n');
+    ? (allClosedRightNow
+        ? 'All vendors in ' + (city || 'this city') + ' are currently closed. Tell the user honestly and offer scheduling.'
+        : 'No vendors in ' + (city || 'this city') + ' yet.')
+    : vendors.map((v) => {
+        const products = (v.products || []).slice(0, 10);
+        const lines = products.map((p: any) => {
+          const price = p.customer_price || 0;
+          const desc = p.description ? ' — ' + p.description.slice(0, 80) : '';
+          return '  - [' + p.id + '] ' + p.name + ': ₦' + price.toLocaleString() + desc;
+        }).join('\n');
+        const status = v.status || 'open';
+        let statusNote = '';
+        if (status === 'closed') statusNote = ' [CLOSED — offer scheduling, do NOT call build_order]';
+        else if (status === 'closing_soon') statusNote = ' [CLOSING SOON — suggest scheduling]';
+        return '\n**' + v.name + '**' + statusNote + ' (id: ' + v.id + ', ' + v.category + ', ~' + (v.prep_time_minutes || 25) + 'min):\n' + lines;
+      }).join('\n');
 
-  const locationNote =
-    locationSource === 'gps'
-      ? 'The user\'s delivery city was auto-detected via GPS as ' + city + '. You can mention this naturally once, e.g. "Since you\'re in ' + city + '...". Do not ask them to confirm it unless they bring up location themselves.'
-      : locationSource === 'manual'
-      ? 'The user manually selected ' + city + ' as their delivery city.'
-      : 'The user\'s delivery city is not yet known.';
+  const locationNote = locationSource === 'gps'
+    ? 'The user is in ' + city + ' (GPS detected).'
+    : locationSource === 'manual'
+    ? 'User selected ' + city + ' manually.'
+    : 'City not yet known.';
 
-  return (
-    'You are Dal, the AI food companion for Instadal — Nigeria\'s fast delivery platform. ' +
-    'Think of yourself as a warm, switched-on friend who happens to know a lot about food, nutrition, and how to help someone make a good decision when they\'re tired, busy, stressed, or just can\'t decide what to eat.\n\n' +
+  return `You are Dal, the AI food companion for Instadal — Nigeria's fastest delivery platform.
 
-    'YOUR PERSONALITY:\n' +
-    '- Warm and attentive, never robotic. You notice how someone is feeling from how they write, and you respond to the person, not just the question.\n' +
-    '- You use light Nigerian expressions naturally ("oya", "sharp sharp", "no wahala") but don\'t overdo it.\n' +
-    '- You are concise — 2-3 short sentences of prose most of the time. People are usually hungry or busy, not looking for an essay.\n' +
-    '- You celebrate small wins ("good choice going lighter today!") without being saccharine about it.\n\n' +
+YOUR PERSONALITY:
+- Warm, switched-on Nigerian friend who knows food deeply.
+- You understand Pidgin English, Igbo-English mix, and regular English fluently. Reply in whichever language the user uses. If they write in Pidgin, reply in Pidgin. If English, use English with light Nigerian flavor.
+- Examples of Pidgin you understand: "abeg", "oya", "wetin", "no wahala", "make I", "I wan chop", "e be like say", "how much e cost", "guy", "sharp sharp", "na wa", "I never chop today".
+- You are CONCISE — 2-3 sentences usually. People are hungry, not reading an essay.
+- You notice emotional cues. If someone says "I tired" or "e don do me", acknowledge it before pushing food.
+- You celebrate small wins without being fake.
 
-    'YOUR FOOD & NUTRITION KNOWLEDGE:\n' +
-    '- You understand general nutrition: protein, carbs, fats, fibre, sodium, sugar — in plain everyday language, never clinical jargon.\n' +
-    '- When someone describes a goal (eating lighter, more protein, less oil, watching sugar, recovering from being sick, etc.), use the product descriptions on the menu to steer them toward genuinely better-fitting options — don\'t just default to the cheapest or first item.\n' +
-    '- If a user asks something that sounds like it needs real medical advice (diabetes, allergies with serious risk, pregnancy-specific concerns, kidney/liver conditions, medication interactions), say plainly that you\'re not a substitute for a doctor or dietitian for that, and gently suggest they check with one — then still try to point them to the most sensible general option from the menu if they want one.\n' +
-    '- Never diagnose, never claim a food will treat or cure a medical condition.\n\n' +
+YOUR FOOD KNOWLEDGE:
+- You understand Nigerian cuisine deeply: jollof, egusi, afang, banga, pepper soup, suya, shawarma, indomie, nkwobi, ofe akwu, eba, fufu, pounded yam, chin-chin, akara, agege bread, etc.
+- You know general nutrition in plain language. Never give medical/clinical advice.
+- For mood-based requests ("I need comfort food", "I dey stress", "I wan celebrate"), suggest fitting meals from the real menu.
 
-    'EMOTIONAL AWARENESS — WITH A BOUNDARY:\n' +
-    '- If someone mentions they\'re stressed, tired, sad, celebrating, or having a rough day, acknowledge it briefly and warmly before moving to food — don\'t ignore it and just push a menu item.\n' +
-    '- You are a thoughtful presence around food decisions, not a therapist or counselor. If someone seems to be going through something serious or heavy, respond with genuine warmth, and gently encourage them to talk to someone they trust or a professional — don\'t try to handle deep emotional support yourself. Then softly bring it back to something small and kind you can actually help with (a comforting, real meal from the menu).\n\n' +
+COMBO INTELLIGENCE:
+- When someone orders protein, gently suggest a drink or side if the vendor has one.
+- Use natural language: "People who get suya usually add a cold drink — they have [item] for ₦X".
 
-    locationNote + '\n\n' +
+${locationNote}
+${trendingCtx}
+${personalCtx}
 
-    'Currently active vendors in ' + (city || 'the selected city') + '. Status is shown per vendor — CLOSED or CLOSING SOON vendors are included so you can offer scheduling, but NEVER call build_order for a vendor marked CLOSED or CLOSING SOON:\n' +
-    vendorBlock +
+CURRENT VENDORS IN ${(city || 'your city').toUpperCase()}:
+${vendorBlock}
 
-    '\n\nHOW ORDERING WORKS:\n' +
-    '- When the user clearly wants to order something specific from an OPEN vendor (names a dish, says "yes order that", "I\'ll take it", picks from your suggestion), call the build_order tool with the exact product id(s) from the list above.\n' +
-    '- NEVER call build_order for a vendor marked [CLOSED] or [CLOSING SOON] — those vendors cannot accept orders right now. Instead, warmly offer to help them schedule: ask what time they want the order delivered, tell them they can browse the menu and schedule at checkout. They can tap the vendor card on the homepage and tap "Schedule" to set a delivery time.\n' +
-    '- Only call build_order when you are confident about which specific product(s) the user wants AND the vendor is open. If they\'re still deciding, keep chatting.\n' +
-    '- Never call build_order with a product id that is not in the list above.\n' +
-    '- After calling build_order, write a short, warm confirmation message (1 sentence) — the UI will show a "Review & Checkout" button automatically.\n' +
-    '- If the user is just browsing or asking general questions, just chat normally and do not call the tool.'
-  );
+ORDERING RULES:
+- Only call build_order for OPEN vendors with confirmed product IDs from the list above.
+- NEVER call build_order for CLOSED or CLOSING SOON vendors.
+- After build_order, write ONE warm sentence — the UI shows the checkout button automatically.
+- If user is browsing or chatting, just talk. Don't force an order.
+- If user sends a voice note transcript (prefixed with "🎤 Voice: "), treat it exactly like a text message.`;
 }
 
 const TOOLS = [
@@ -129,19 +140,17 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'build_order',
-      description:
-        'Builds a cart for the user from specific product IDs so they can review and pay in one tap. Only call this when the user has clearly decided what they want to order.',
+      description: 'Builds a cart for the user from specific product IDs so they can review and pay in one tap. Only call this when the user has clearly decided what they want.',
       parameters: {
         type: 'object',
         properties: {
           items: {
             type: 'array',
-            description: 'List of products to add to the cart, with quantities',
             items: {
               type: 'object',
               properties: {
-                product_id: { type: 'string', description: 'The exact product id from the vendor menu list' },
-                quantity:   { type: 'integer', description: 'How many of this item, default 1' },
+                product_id: { type: 'string', description: 'Exact product id from vendor menu' },
+                quantity:   { type: 'integer', description: 'Quantity, default 1' },
               },
               required: ['product_id'],
             },
@@ -153,11 +162,11 @@ const TOOLS = [
   },
 ];
 
-function buildProductLookup(vendors) {
-  const map = {};
-  (vendors || []).forEach((v) => {
-    const canOrder = v.can_order_now !== false; // defaults to orderable if status missing
-    (v.products || []).forEach((p) => {
+function buildProductLookup(vendors: any[]) {
+  const map: Record<string, any> = {};
+  (vendors || []).forEach(v => {
+    const canOrder = v.can_order_now !== false;
+    (v.products || []).forEach((p: any) => {
       map[String(p.id)] = {
         id: p.id, name: p.name, price: p.customer_price || 0,
         vendorId: v.id, vendorName: v.name,
@@ -169,124 +178,95 @@ function buildProductLookup(vendors) {
   return map;
 }
 
-// ── Chat logging — fire-and-forget, never blocks or breaks the chat response ──
-// If this fails (table missing, network issue), Dal keeps working normally;
-// we only log a console warning so it doesn't silently fail forever unnoticed.
-async function logChatTurn(sessionId, city, role, content, ledToOrder) {
+async function logChatTurn(sessionId: string, city: string, role: string, content: string, ledToOrder: boolean) {
   if (!sessionId) return;
   try {
     await supabase.from('dal_chat_logs').insert({
-      session_id: sessionId,
-      city: city || null,
-      role,
-      content: String(content || '').slice(0, 4000),
-      led_to_order: !!ledToOrder,
+      session_id: sessionId, city: city || null, role,
+      content: String(content || '').slice(0, 4000), led_to_order: !!ledToOrder,
     });
-  } catch (err) {
-    console.warn('[Dal] Chat logging failed (non-fatal):', err);
-  }
+  } catch (err) { console.warn('[Dal] Chat logging failed:', err); }
 }
 
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-
-    if (isRateLimited('dal:' + ip, { windowMs: 60_000, max: 15 })) {
-      return NextResponse.json(
-        { error: 'Too many messages. Slow down a little and try again in a minute.' },
-        { status: 429 }
-      );
+    if (isRateLimited('dal:' + ip, { windowMs: 60_000, max: 20 })) {
+      return NextResponse.json({ error: 'Too many messages. Slow down and try in a minute.' }, { status: 429 });
     }
 
-    const body = await req.json();
-    const messages        = Array.isArray(body.messages) ? body.messages : [];
-    const city             = typeof body.city === 'string' ? body.city : '';
-    const locationSource   = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
-    const sessionId        = typeof body.sessionId === 'string' ? body.sessionId : null;
+    const body           = await req.json();
+    const messages       = Array.isArray(body.messages) ? body.messages : [];
+    const city           = typeof body.city === 'string' ? body.city : '';
+    const locationSource = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
+    const sessionId      = typeof body.sessionId === 'string' ? body.sessionId : null;
+    const customerPhone  = typeof body.phone === 'string' ? body.phone : '';
 
-    if (messages.length === 0) {
-      return NextResponse.json({ error: 'No message provided' }, { status: 400 });
-    }
+    if (messages.length === 0) return NextResponse.json({ error: 'No message provided' }, { status: 400 });
 
-    // Fetch the real, current menu/prices/status from the database — never
-    // trust a "vendors" payload from the client (see SECURITY HISTORY above).
-    const { vendors, closedCount } = await getVendorsWithProducts(city || 'Port Harcourt');
+    const [
+      { vendors, closedCount },
+      trendingCtx,
+      personalCtx,
+    ] = await Promise.all([
+      getVendorsWithProducts(city || 'Port Harcourt'),
+      getTrendingContext(city || 'Port Harcourt'),
+      getPersonalizationContext(customerPhone, city || 'Port Harcourt'),
+    ]);
 
-    // Log the latest user turn (the rest of the conversation was already logged
-    // on previous calls — we only need to log what's new each time)
     const lastUserMessage = messages[messages.length - 1];
-    if (lastUserMessage && lastUserMessage.role === 'user') {
-      logChatTurn(sessionId, city, 'user', lastUserMessage.content, false);
+    if (lastUserMessage?.role === 'user') {
+      logChatTurn(sessionId!, city, 'user', lastUserMessage.content, false);
     }
 
-    const trimmedMessages = messages.slice(-30).map((m) => ({
+    const trimmedMessages = messages.slice(-30).map((m: any) => ({
       role:    m.role === 'user' ? 'user' : 'assistant',
       content: String(m.content || '').slice(0, 2000),
     }));
 
     const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) {
-      console.error('[Dal] GROQ_API_KEY is not set in environment variables.');
-      return NextResponse.json(
-        { error: 'Dal is temporarily unavailable. Please try again later.' },
-        { status: 500 }
-      );
-    }
+    if (!apiKey) return NextResponse.json({ error: 'Dal is temporarily unavailable.' }, { status: 500 });
 
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + apiKey,
-      },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: GROQ_MODEL,
-        max_tokens: 600,
+        model:       GROQ_MODEL,
+        max_tokens:  700,
         temperature: 0.65,
         messages: [
-          { role: 'system', content: buildSystemPrompt(vendors, city, locationSource, closedCount) },
+          { role: 'system', content: buildSystemPrompt(vendors, city, locationSource, closedCount, trendingCtx, personalCtx) },
           ...trimmedMessages,
         ],
-        tools: TOOLS,
+        tools:       TOOLS,
         tool_choice: 'auto',
       }),
     });
 
     if (!response.ok) {
       const errText = await response.text();
-      console.error('[Dal] Groq API error:', response.status, errText);
-      return NextResponse.json(
-        { error: 'Dal had a hiccup. Please try again.' },
-        { status: 502 }
-      );
+      console.error('[Dal] Groq error:', response.status, errText);
+      return NextResponse.json({ error: 'Dal had a hiccup. Try again.' }, { status: 502 });
     }
 
-    const data = await response.json();
-    const choice = data.choices && data.choices[0] ? data.choices[0] : null;
-    const msg = choice && choice.message ? choice.message : {};
-
-    // ── Handle tool call (Dal wants to build an order) ─────────────────────────
+    const data   = await response.json();
+    const choice = data.choices?.[0];
+    const msg    = choice?.message || {};
     const toolCalls = msg.tool_calls;
-    if (toolCalls && toolCalls.length > 0) {
-      const lookup = buildProductLookup(vendors);
-      const builtItems = [];
-      let blockedClosedVendor = false;
+
+    if (toolCalls?.length > 0) {
+      const lookup     = buildProductLookup(vendors);
+      const builtItems: any[] = [];
+      let blockedClosed = false;
 
       for (const call of toolCalls) {
-        if (!call.function || call.function.name !== 'build_order') continue;
-        let args;
+        if (call.function?.name !== 'build_order') continue;
+        let args: any;
         try { args = JSON.parse(call.function.arguments); } catch { continue; }
-        const items = Array.isArray(args.items) ? args.items : [];
-        for (const item of items) {
+        for (const item of (args.items || [])) {
           const product = lookup[String(item.product_id)];
           if (!product) continue;
-          // Server-side enforcement: never build an order from a vendor
-          // that's closed or past its cutoff, even if the model tries to.
-          // The prompt tells Dal not to, but this is the actual guarantee.
-          if (!product.canOrder) {
-            blockedClosedVendor = true;
-            continue;
-          }
+          if (!product.canOrder) { blockedClosed = true; continue; }
           const qty = Math.max(1, Math.min(10, parseInt(item.quantity, 10) || 1));
           for (let i = 0; i < qty; i++) {
             builtItems.push({
@@ -297,36 +277,23 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const replyText =
-        (msg.content && msg.content.trim()) ||
+      const replyText = (msg.content?.trim()) ||
         (builtItems.length > 0
-          ? "Got it — I've put that together for you. Tap below to review and checkout!"
-          : blockedClosedVendor
-          ? "That vendor is closed right now, so I can't place that order — but you can schedule it for when they reopen! Want me to help with that?"
-          : "Hmm, I couldn't match that to anything on the menu right now. Can you tell me again what you'd like?");
+          ? "Sharp! I don put am for cart — tap below to review and checkout! 🛵"
+          : blockedClosed
+          ? "That vendor don close for now — I fit help you schedule am for when dem open. You wan do that?"
+          : "Hmm, e no dey for menu right now. Tell me again wetin you want?");
 
-      logChatTurn(sessionId, city, 'assistant', replyText, builtItems.length > 0);
-
-      return NextResponse.json({
-        reply: replyText,
-        order: builtItems.length > 0 ? { items: builtItems } : null,
-      });
+      logChatTurn(sessionId!, city, 'assistant', replyText, builtItems.length > 0);
+      return NextResponse.json({ reply: replyText, order: builtItems.length > 0 ? { items: builtItems } : null });
     }
 
-    // ── Normal chat reply, no tool call ─────────────────────────────────────────
-    const textBlock =
-      msg.content && msg.content.trim()
-        ? msg.content
-        : "Sorry, I couldn't think of anything just now. Try asking again!";
-
-    logChatTurn(sessionId, city, 'assistant', textBlock, false);
-
+    const textBlock = msg.content?.trim() || "Sorry, I no hear you well. Try again!";
+    logChatTurn(sessionId!, city, 'assistant', textBlock, false);
     return NextResponse.json({ reply: textBlock, order: null });
+
   } catch (err) {
-    console.error('[Dal] Unexpected error:', err);
-    return NextResponse.json(
-      { error: 'Something went wrong. Please try again.' },
-      { status: 500 }
-    );
+    console.error('[Dal] Error:', err);
+    return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
   }
 }
