@@ -1,32 +1,25 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// lib/waSession.ts — WhatsApp conversation state manager
-//
-// Keeps track of where each user (by phone) is in the conversation flow.
-// Uses an in-memory Map with TTL — simple, fast, no extra DB table needed.
-// Sessions expire after 30 minutes of inactivity (WhatsApp standard).
-// ─────────────────────────────────────────────────────────────────────────────
+// lib/waSession.ts — WhatsApp conversation session manager
+// In-memory Map with 30-min TTL. No DB needed — fast and simple.
 
 export type WaRole = 'customer' | 'vendor' | 'admin';
 
 export interface WaSession {
-  phone:       string;
-  role?:       WaRole;
-  step:        string;           // current conversation step
-  data:        Record<string, any>; // arbitrary state bag
-  vendorId?:   string;
-  isAdmin?:    boolean;
-  city?:       string;
-  cart?:       Array<{ id: string; name: string; price: number; qty: number; vendorId: string }>;
-  lastActive:  number;
+  phone:      string;
+  role?:      WaRole;
+  step:       string;
+  data:       Record<string, any>;
+  vendorId?:  string;
+  isAdmin?:   boolean;
+  city?:      string;
+  cart?:      Array<{ id: string; name: string; price: number; qty: number; vendorId: string }>;
+  lastActive: number;
 }
 
-const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const SESSION_TTL_MS = 30 * 60 * 1000;
 
-// Global singleton — survives across requests in the same serverless instance
-declare global { var __waSessions: Map<string, WaSession> | undefined; }
-const sessions: Map<string, WaSession> = global.__waSessions ?? (global.__waSessions = new Map());
+// Module-level singleton — persists across requests in the same serverless instance
+const sessions = new Map<string, WaSession>();
 
-// Prune stale sessions periodically
 function prune() {
   const now = Date.now();
   sessions.forEach((s, k) => { if (now - s.lastActive > SESSION_TTL_MS) sessions.delete(k); });
