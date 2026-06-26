@@ -206,22 +206,22 @@ function SubAdminPanel({ onClose }) {
   const [error,  setError]    = useState('');
 
   useEffect(() => {
-    fetch('/api/admin/sub-admins').then(r => r.json()).then(d => setAdmins(d.admins || []));
+    fetch('/api/admin/sub-admins', { credentials: 'include' }).then(r => r.json()).then(d => setAdmins(d.admins || []));
   }, []);
 
   const create = async () => {
     setSaving(true); setError('');
-    const r = await fetch('/api/admin/sub-admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+    const r = await fetch('/api/admin/sub-admins', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
     const d = await r.json();
     if (!r.ok) { setError(d.error || 'Error'); setSaving(false); return; }
     setForm({ name: '', email: '', password: '', role: 'zone', zone: '' });
-    const rd = await fetch('/api/admin/sub-admins').then(r => r.json());
+    const rd = await fetch('/api/admin/sub-admins', { credentials: 'include' }).then(r => r.json());
     setAdmins(rd.admins || []);
     setSaving(false);
   };
 
   const toggle = async (id, is_active) => {
-    await fetch('/api/admin/sub-admins', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, is_active }) });
+    await fetch('/api/admin/sub-admins', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, is_active }) });
     setAdmins(prev => prev.map(a => a.id === id ? { ...a, is_active } : a));
   };
 
@@ -286,7 +286,7 @@ export default function AnalyticsDashboard() {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const r = await fetch(`/api/admin/analytics?from=${from}&to=${to}`);
+      const r = await fetch(`/api/admin/analytics?from=${from}&to=${to}`, { credentials: 'include' });
       if (r.status === 401) { router.push('/admin/login'); return; }
       if (!r.ok) throw new Error('Failed');
       const d = await r.json();
@@ -339,7 +339,7 @@ export default function AnalyticsDashboard() {
           )}
           <button
             onClick={async () => {
-              const r = await fetch('/api/admin/alerts');
+              const r = await fetch('/api/admin/alerts', { credentials: 'include' });
               const d = await r.json();
               alert(d.stale === 0 ? '✅ No stale orders.' : `⚠️ ${d.stale} stale order(s) — WA alert sent.`);
             }}
@@ -568,3 +568,4 @@ export default function AnalyticsDashboard() {
     </div>
   );
 }
+
