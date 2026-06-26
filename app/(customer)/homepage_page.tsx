@@ -274,6 +274,11 @@ export default function Home() {
         setOpenCount(typeof d.openCount === 'number' ? d.openCount : 0);
         setClosingSoonCount(typeof d.closingSoonCount === 'number' ? d.closingSoonCount : 0);
         setLoading(false);
+        // If city has zero vendors at all, open city picker so user can switch
+        const totalVendors = (d.openCount || 0) + (d.closedCount || 0) + (d.closingSoonCount || 0);
+        if (totalVendors === 0 && !localStorage.getItem('instadal_city_confirmed')) {
+          setLocationModal(true);
+        }
       })
       .catch(() => setLoading(false));
   }, [selectedCity, cityReady]);
@@ -302,6 +307,7 @@ export default function Home() {
   const handleCitySelect = (city) => {
     setSelectedCity(city);
     localStorage.setItem('instadal_city', city);
+    localStorage.setItem('instadal_city_confirmed', '1');
     setLocationModal(false);
   };
 
@@ -741,8 +747,8 @@ export default function Home() {
               <div className="text-center py-12">
                 <p className="text-gray-400 text-xs font-bold">
                   {closedCount + closingSoonCount > 0
-                    ? `${closedCount + closingSoonCount} vendor${closedCount + closingSoonCount === 1 ? '' : 's'} in ${selectedCity} ${closedCount + closingSoonCount === 1 ? 'is' : 'are'} closed right now.`
-                    : `No vendors registered in ${selectedCity} yet.`}
+                    ? `${closedCount + closingSoonCount} vendor${closedCount + closingSoonCount === 1 ? '' : 's'} in ${selectedCity} ${closedCount + closingSoonCount === 1 ? 'is' : 'are'} closed right now — check back soon.`
+                    : `No vendors in ${selectedCity} yet. We're coming soon!`}
                 </p>
                 <p className="text-gray-300 text-xs mt-1">Try switching your delivery zone.</p>
                 <button
@@ -965,3 +971,4 @@ export default function Home() {
     </div>
   );
 }
+
