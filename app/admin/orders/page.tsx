@@ -271,7 +271,7 @@ export default function AdminOrders() {
   }, []);
 
   const fetchOrders = useCallback(async () => {
-    const r = await fetch('/api/admin/orders');
+    const r = await fetch('/api/admin/orders', { credentials: 'include' });
     if (r.status === 401) { router.push('/admin/login'); return; }
     const d = await r.json();
     setOrders(d.orders || []);
@@ -279,7 +279,7 @@ export default function AdminOrders() {
   }, [router]);
 
   const fetchRiders = useCallback(async () => {
-    const r = await fetch('/api/admin/riders');
+    const r = await fetch('/api/admin/riders', { credentials: 'include' });
     if (r.ok) { const d = await r.json(); setRiders(d.riders || []); }
   }, []);
 
@@ -334,7 +334,7 @@ export default function AdminOrders() {
 
   const pushToVendors = async (order) => {
     setConfirmPush(null); setPushing(order.id);
-    const r = await fetch('/api/admin/orders/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: order.id }) });
+    const r = await fetch('/api/admin/orders/push', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: order.id }) });
     const d = await r.json();
     setPushing(null);
     if (!d.success) alert(d.error || 'Push failed');
@@ -342,7 +342,7 @@ export default function AdminOrders() {
 
   const updateOrderStatus = async (orderId, status) => {
     setActioning(orderId + status);
-    await fetch('/api/admin/orders', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId, status }) });
+    await fetch('/api/admin/orders', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId, status }) });
     setActioning(null);
   };
 
@@ -352,7 +352,7 @@ export default function AdminOrders() {
     const phone = order.customer_phone.replace(/\D/g,'');
     const intl  = phone.startsWith('0') ? '234'+phone.slice(1) : phone.startsWith('234') ? phone : '234'+phone;
     window.open(`https://wa.me/${intl}?text=${encodeURIComponent(order.pending_whatsapp_message)}`, '_blank');
-    await fetch('/api/admin/orders', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: order.id, action: 'whatsapp_sent' }) });
+    await fetch('/api/admin/orders', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: order.id, action: 'whatsapp_sent' }) });
     setSendingWa(null);
   };
 
@@ -490,3 +490,4 @@ export default function AdminOrders() {
     </div>
   );
 }
+
