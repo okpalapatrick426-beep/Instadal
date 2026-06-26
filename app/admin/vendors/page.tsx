@@ -29,7 +29,7 @@ export default function AdminVendors() {
 
   const fetchVendors = () => {
     setLoading(true);
-    fetch('/api/admin/vendors')
+    fetch('/api/admin/vendors', { credentials: 'include' })
       .then(r => r.json())
       .then(d => { setVendors(d.vendors || []); setLoading(false); });
   };
