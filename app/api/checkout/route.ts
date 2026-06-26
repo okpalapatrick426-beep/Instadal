@@ -112,6 +112,12 @@ export async function POST(req: NextRequest) {
     const total = subtotal + deliveryFee;
     const vendorIds = [...new Set(verifiedItems.map(i => i.vendorId))];
 
+    // FIX: Use the actual city sent by the customer — never hardcode a default.
+    // Previously this was `city || 'Port Harcourt'` which caused all orders
+    // without an explicit city to be recorded as Port Harcourt in the DB,
+    // breaking city-scoped analytics and zone admin views.
+    const orderCity = (typeof city === 'string' && city.trim()) ? city.trim() : '';
+
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
     const response = await fetch('https://api.paystack.co/transaction/initialize', {
@@ -129,7 +135,7 @@ export async function POST(req: NextRequest) {
           customer_email: email,
           customer_phone: customerPhone,
           delivery_address: deliveryAddress,
-          city: city || 'Port Harcourt',
+          city: orderCity,
           cart_items: verifiedItems,
           subtotal,
           delivery_fee: deliveryFee,
