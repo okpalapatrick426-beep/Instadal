@@ -11,7 +11,7 @@ export default function AdminRiders() {
   const [error,   setError]   = useState('');
 
   const fetchRiders = async () => {
-    const r = await fetch('/api/admin/riders');
+    const r = await fetch('/api/admin/riders', { credentials: 'include' });
     if (r.status === 401) { router.push('/admin/login'); return; }
     const d = await r.json();
     setRiders(d.riders || []);
@@ -152,3 +152,4 @@ export default function AdminRiders() {
     </div>
   );
 }
+
