@@ -32,7 +32,7 @@ export default function AdminDashboard() {
   const [adminInfo, setAdminInfo] = useState({ name: 'Admin', role: 'super' });
 
   useEffect(() => {
-    fetch('/api/admin/stats')
+    fetch('/api/admin/stats', { credentials: 'include' })
       .then(r => { if (r.status === 401) { router.push('/admin/login'); return null; } return r.json(); })
       .then(d => { if (!d) return; setStats(d); if (d.admin) setAdminInfo(d.admin); setLoading(false); });
   }, [router]);
@@ -109,3 +109,4 @@ export default function AdminDashboard() {
     </div>
   );
 }
+
