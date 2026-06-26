@@ -2,6 +2,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
+const CITIES = ['Port Harcourt', 'Choba', 'GRA Phase 2', 'Awka', 'Onitsha', 'Nnewi', 'Lagos', 'Ikeja', 'Lekki', 'Yaba', 'Abuja'];
+
 const icons = {
   back: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>,
   plus: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>,
@@ -11,21 +13,37 @@ const icons = {
   check: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>,
 };
 
+const BLANK_FORM = {
+  name: '', email: '', phone: '', password: '',
+  category: 'Restaurants', city: 'Port Harcourt',
+  zone: 'Port Harcourt', prep_time_minutes: 30,
+  payout_percentage: 70, bank_name: '',
+  account_number: '', account_name: '',
+  delivery_mode: 'instadal_delivers',
+};
+
 export default function AdminVendors() {
   const router = useRouter();
   const [vendors, setVendors] = useState([]);
+  const [cities, setCities] = useState(CITIES);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editVendor, setEditVendor] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({
-    name: '', email: '', phone: '', password: '',
-    category: 'Restaurants', city: 'Port Harcourt',
-    zone: 'Port Harcourt', prep_time_minutes: 30,
-    payout_percentage: 70, bank_name: '',
-    account_number: '', account_name: '',
-    delivery_mode: 'instadal_delivers',
-  });
+  const [form, setForm] = useState(BLANK_FORM);
+
+  // Load cities from settings so vendor city dropdown always matches admin settings
+  useEffect(() => {
+    fetch('/api/settings')
+      .then(r => r.json())
+      .then(d => {
+        try {
+          const parsed = JSON.parse(d.settings.cities || '[]');
+          if (Array.isArray(parsed) && parsed.length > 0) setCities(parsed);
+        } catch {}
+      })
+      .catch(() => {});
+  }, []);
 
   const fetchVendors = () => {
     setLoading(true);
@@ -38,14 +56,7 @@ export default function AdminVendors() {
 
   const openAdd = () => {
     setEditVendor(null);
-    setForm({
-      name: '', email: '', phone: '', password: '',
-      category: 'Restaurants', city: 'Port Harcourt',
-      zone: 'Port Harcourt', prep_time_minutes: 30,
-      payout_percentage: 70, bank_name: '',
-      account_number: '', account_name: '',
-      delivery_mode: 'instadal_delivers',
-    });
+    setForm(BLANK_FORM);
     setShowModal(true);
   };
 
@@ -54,7 +65,7 @@ export default function AdminVendors() {
     setForm({
       name: v.name, email: v.email, phone: v.phone || '',
       password: '', category: v.category || 'Restaurants',
-      city: v.city || 'Port Harcourt', zone: v.zone || 'Port Harcourt',
+      city: v.city || 'Port Harcourt', zone: v.zone || v.city || 'Port Harcourt',
       prep_time_minutes: v.prep_time_minutes || 30,
       payout_percentage: v.payout_percentage || 70,
       bank_name: v.bank_name || '', account_number: v.account_number || '',
@@ -65,11 +76,28 @@ export default function AdminVendors() {
   };
 
   const handleSave = async () => {
+    if (!form.name || !form.email) {
+      alert('Store name and email are required.');
+      return;
+    }
+    if (!editVendor && !form.password) {
+      alert('Password is required for new vendors.');
+      return;
+    }
     setSaving(true);
+
+    // Sync zone to city if zone not independently set
+    const payload = {
+      ...form,
+      zone: form.zone || form.city,
+      ...(editVendor ? { id: editVendor.id } : {}),
+    };
+
     const res = await fetch('/api/admin/vendors', {
       method: editVendor ? 'PUT' : 'POST',
+      credentials: 'include',                   // FIX: was missing — caused auth failure → "Invalid path" error
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editVendor ? { ...form, id: editVendor.id } : form),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     setSaving(false);
@@ -84,6 +112,7 @@ export default function AdminVendors() {
   const toggleActive = async (vendor) => {
     await fetch('/api/admin/vendors', {
       method: 'PATCH',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: vendor.id, is_active: !vendor.is_active }),
     });
@@ -167,11 +196,11 @@ export default function AdminVendors() {
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2">
-                  <label className={labelClass}>Store Name</label>
+                  <label className={labelClass}>Store Name *</label>
                   <input className={inputClass} placeholder="e.g. Burger King" value={form.name} onChange={e => setForm({...form, name: e.target.value})} />
                 </div>
                 <div>
-                  <label className={labelClass}>Email</label>
+                  <label className={labelClass}>Email *</label>
                   <input className={inputClass} type="email" placeholder="vendor@email.com" value={form.email} onChange={e => setForm({...form, email: e.target.value})} />
                 </div>
                 <div>
@@ -179,25 +208,30 @@ export default function AdminVendors() {
                   <input className={inputClass} placeholder="08012345678" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} />
                 </div>
                 <div className="col-span-2">
-                  <label className={labelClass}>{editVendor ? 'New Password (leave blank to keep)' : 'Password'}</label>
+                  <label className={labelClass}>{editVendor ? 'New Password (leave blank to keep)' : 'Password *'}</label>
                   <input className={inputClass} type="password" placeholder="••••••••" value={form.password} onChange={e => setForm({...form, password: e.target.value})} />
                 </div>
                 <div>
                   <label className={labelClass}>Category</label>
                   <select className={inputClass} value={form.category} onChange={e => setForm({...form, category: e.target.value})}>
                     <option>Restaurants</option>
+                    <option>Fast Food</option>
                     <option>Supermarkets</option>
                     <option>Malls & Retail</option>
                     <option>Pharmacy</option>
+                    <option>Bakery</option>
+                    <option>Beverages</option>
+                    <option>General</option>
                   </select>
                 </div>
                 <div>
                   <label className={labelClass}>City</label>
-                  <select className={inputClass} value={form.city} onChange={e => setForm({...form, city: e.target.value})}>
-                    <option>Port Harcourt</option>
-                    <option>Awka</option>
-                    <option>Onitsha</option>
-                    <option>Lagos</option>
+                  <select
+                    className={inputClass}
+                    value={form.city}
+                    onChange={e => setForm({...form, city: e.target.value, zone: e.target.value})}
+                  >
+                    {cities.map(c => <option key={c}>{c}</option>)}
                   </select>
                 </div>
                 <div>
