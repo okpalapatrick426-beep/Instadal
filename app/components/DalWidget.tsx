@@ -4,18 +4,6 @@ import { useRouter } from 'next/navigation';
 import { useCart } from '../CartContext';
 import { track } from '../../lib/trackEvent';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SUPER DAL v2 — AI food companion with:
-//   • Voice input (MediaRecorder → Groq Whisper)
-//   • Image/photo input (send food photo, Dal identifies & finds it)
-//   • Order tracking ("where's my food?")
-//   • Vendor cards with photos in Dal's replies
-//   • Complaints & refund handler → escalates to WhatsApp bot
-//   • Web search context (Google via SerpAPI for menu/price queries)
-//   • WhatsApp bot handoff for complex issues
-//   • Persistent multi-session chat history
-// ─────────────────────────────────────────────────────────────────────────────
-
 const SUGGESTIONS = [
   "What's good for lunch? 🍽️",
   "I have ₦1,500 — what fits?",
@@ -46,7 +34,7 @@ function titleFromMessages(messages: any[]) {
   const firstUser = messages.find((m: any) => m.role === 'user');
   if (!firstUser) return 'New chat';
   const text = (firstUser.text || firstUser.content || '').trim();
-  return text.length > 32 ? text.slice(0, 32) + '…' : text || 'Voice/Photo message';
+  return text.length > 32 ? text.slice(0, 32) + '…' : text || 'New chat';
 }
 function relativeTime(ts: number) {
   const diff = Date.now() - ts;
@@ -71,9 +59,7 @@ function TypingIndicator() {
   );
 }
 
-// Render Dal's reply — supports vendor cards embedded as JSON blocks
 function DalMessage({ content, vendors }: { content: string; vendors: any[] }) {
-  // Dal can embed vendor cards like: {{VENDOR_CARD:vendor_id}}
   const vendorMap: Record<string, any> = {};
   vendors.forEach(v => { vendorMap[String(v.id)] = v; });
 
@@ -134,26 +120,15 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
   const router = useRouter();
   const { addToCart } = useCart();
 
-  const [open,        setOpen]        = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
-  const [sessions,    setSessions]    = useState<any[]>([]);
-  const [activeId,    setActiveId]    = useState<string | null>(null);
-  const [messages,    setMessages]    = useState<any[]>([]);
+  const [open,         setOpen]         = useState(false);
+  const [showHistory,  setShowHistory]  = useState(false);
+  const [sessions,     setSessions]     = useState<any[]>([]);
+  const [activeId,     setActiveId]     = useState<string | null>(null);
+  const [messages,     setMessages]     = useState<any[]>([]);
   const [pendingOrder, setPendingOrder] = useState<any>(null);
-  const [input,       setInput]       = useState('');
-  const [loading,     setLoading]     = useState(false);
-  const [pulse,       setPulse]       = useState(false);
-
-  // Voice recording
-  const [recording,     setRecording]     = useState(false);
-  const [audioLoading,  setAudioLoading]  = useState(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef   = useRef<Blob[]>([]);
-
-  // Image upload
-  const [imagePreview,   setImagePreview]  = useState<string | null>(null);
-  const [imagePending,   setImagePending]  = useState<string | null>(null); // base64 to send
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [input,        setInput]        = useState('');
+  const [loading,      setLoading]      = useState(false);
+  const [pulse,        setPulse]        = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef  = useRef<HTMLTextAreaElement>(null);
@@ -246,96 +221,28 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
     }
   }
 
-  // ── VOICE RECORDING ──────────────────────────────────────────────────────────
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-      audioChunksRef.current = [];
-      mr.ondataavailable = e => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
-      mr.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        setAudioLoading(true);
-        try {
-          const fd = new FormData();
-          fd.append('audio', blob, 'voice.webm');
-          const res = await fetch('/api/voice', { method: 'POST', body: fd });
-          const data = await res.json();
-          if (data.transcript) {
-            sendMessage('🎤 ' + data.transcript);
-          } else {
-            addSystemMsg("Couldn't catch that — try speaking a bit closer to the mic!");
-          }
-        } catch {
-          addSystemMsg("Voice error. Try typing instead.");
-        } finally {
-          setAudioLoading(false);
-        }
-      };
-      mr.start();
-      mediaRecorderRef.current = mr;
-      setRecording(true);
-    } catch {
-      addSystemMsg("Mic access denied. Please allow microphone access and try again.");
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && recording) {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-    }
-  };
-
-  // ── IMAGE UPLOAD ─────────────────────────────────────────────────────────────
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { addSystemMsg("Image too large (max 5MB)."); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64 = (reader.result as string).split(',')[1];
-      setImagePreview(reader.result as string);
-      setImagePending(base64);
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
   function addSystemMsg(text: string) {
     setMessages(prev => [...prev, { role: 'assistant', text }]);
   }
 
-  // ── SEND MESSAGE ─────────────────────────────────────────────────────────────
   const sendMessage = async (text?: string) => {
     const userText = (text || input).trim();
-    if ((!userText && !imagePending) || loading) return;
+    if (!userText || loading) return;
 
     setInput('');
     setPendingOrder(null);
 
-    // Build the user message object
-    const userMsg: any = { role: 'user', text: userText || '📷 [Image]' };
-    if (imagePending) {
-      userMsg.image = imagePending;
-      userMsg.imagePreview = imagePreview;
-    }
-    setImagePreview(null);
-    setImagePending(null);
-
+    const userMsg: any = { role: 'user', text: userText };
     const newMessages = [...messages, userMsg];
     setMessages(newMessages);
     setLoading(true);
 
-    track('dal_message', { searchQuery: userText, city, meta: { sessionId: activeId, hasImage: !!userMsg.image, isVoice: userText.startsWith('🎤') } });
+    track('dal_message', { searchQuery: userText, city, meta: { sessionId: activeId } });
 
-    // Convert messages to API format
-    const apiMessages = newMessages.map(m => {
-      const base: any = { role: m.role, content: m.text || m.content || '' };
-      if (m.image) base.image = m.image; // base64 for vision
-      return base;
-    });
+    const apiMessages = newMessages.map(m => ({
+      role: m.role,
+      content: m.text || m.content || '',
+    }));
 
     try {
       const res = await fetch('/api/dal', {
@@ -371,9 +278,8 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
         await new Promise(r => setTimeout(r, 14));
       }
 
-      if (res.ok && data.order?.items?.length > 0) setPendingOrder(data.order);
+      if (res.ok && data.order && data.order.items && data.order.items.length > 0) setPendingOrder(data.order);
 
-      // If Dal wants to hand off to WhatsApp bot
       if (res.ok && data.whatsappHandoff) {
         const waNum = data.whatsappHandoff;
         setTimeout(() => {
@@ -385,14 +291,10 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
         }, 500);
       }
 
-      // Order tracking result
       if (res.ok && data.trackedOrder) {
         setMessages(prev => {
           const updated = [...prev];
-          updated[updated.length - 1] = {
-            ...updated[updated.length - 1],
-            trackedOrder: data.trackedOrder,
-          };
+          updated[updated.length - 1] = { ...updated[updated.length - 1], trackedOrder: data.trackedOrder };
           return updated;
         });
       }
@@ -420,7 +322,6 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
     ? pendingOrder.items.reduce((sum: number, i: any) => sum + (i.price || 0), 0)
     : 0;
 
-  // ── STATUS BADGE ──────────────────────────────────────────────────────────────
   const activeVendorCount = vendors.length;
 
   return (
@@ -433,7 +334,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
             className="relative pointer-events-auto w-full max-w-[430px] mx-auto sm:mx-4 sm:mb-6 rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col"
             style={{ height: 'min(680px, 92vh)', background: '#fafafa', boxShadow: '0 -4px 40px rgba(0,0,0,0.18)' }}
           >
-            {/* ── HEADER ──────────────────────────────────────────────────────── */}
+            {/* HEADER */}
             <div className="bg-black px-4 py-3 flex items-center gap-3 shrink-0">
               <div className="w-9 h-9 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center shrink-0 relative">
                 <span className="text-white font-black text-sm">D</span>
@@ -462,7 +363,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
             </div>
             <div className="h-0.5 bg-gradient-to-r from-orange-500 via-amber-400 to-orange-500 shrink-0" />
 
-            {/* ── HISTORY PANEL ───────────────────────────────────────────────── */}
+            {/* HISTORY PANEL */}
             {showHistory ? (
               <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
                 <p className="text-[10px] font-black text-gray-400 uppercase tracking-wider px-1 pb-1">Your conversations</p>
@@ -483,20 +384,14 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
               </div>
             ) : (
               <>
-                {/* ── MESSAGES ────────────────────────────────────────────────── */}
+                {/* MESSAGES */}
                 <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
                   {messages.map((msg, i) => (
                     <div key={i} className={'flex items-end gap-2 ' + (msg.role === 'user' ? 'justify-end' : 'justify-start')}>
                       {msg.role === 'assistant' && (
                         <div className="w-7 h-7 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center shrink-0 text-white font-black text-[10px]">D</div>
                       )}
-                      <div className={'max-w-[82%] ' + (msg.role === 'user' ? '' : '')}>
-                        {/* User image preview */}
-                        {msg.imagePreview && (
-                          <div className="mb-1 rounded-xl overflow-hidden">
-                            <img src={msg.imagePreview} alt="Sent" className="max-h-32 rounded-xl object-cover" />
-                          </div>
-                        )}
+                      <div className={'max-w-[82%]'}>
                         {msg.role === 'user' ? (
                           <div className="bg-orange-500 text-white rounded-2xl rounded-br-sm px-4 py-3 text-xs leading-relaxed font-medium" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                             {msg.text}
@@ -504,7 +399,6 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                         ) : (
                           <div className="bg-white border border-gray-100 text-gray-800 rounded-2xl rounded-bl-sm px-4 py-3 shadow-sm">
                             <DalMessage content={msg.text || ''} vendors={vendors} />
-                            {/* Order tracking card */}
                             {msg.trackedOrder && (
                               <div className="mt-3 bg-gray-50 border border-gray-200 rounded-xl p-3">
                                 <div className="flex items-center gap-2 mb-2">
@@ -524,10 +418,9 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                                   </p>
                                 </div>
                                 <p className="text-[10px] text-gray-500">Order #{msg.trackedOrder.order_code}</p>
-                                <p className="text-[10px] text-gray-500">₦{Number(msg.trackedOrder.total_amount).toLocaleString()} · {msg.trackedOrder.delivery_address?.slice(0, 40)}…</p>
+                                <p className="text-[10px] text-gray-500">₦{Number(msg.trackedOrder.total_amount).toLocaleString()} · {msg.trackedOrder.delivery_address && msg.trackedOrder.delivery_address.slice(0, 40)}…</p>
                               </div>
                             )}
-                            {/* WhatsApp handoff button */}
                             {msg.whatsappLink && (
                               <a href={msg.whatsappLink} target="_blank" rel="noopener noreferrer"
                                 className="mt-3 flex items-center gap-2 bg-green-500 hover:bg-green-400 text-white text-xs font-black px-4 py-2.5 rounded-xl transition-colors">
@@ -541,9 +434,9 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                     </div>
                   ))}
 
-                  {(loading || audioLoading) && <TypingIndicator />}
+                  {loading && <TypingIndicator />}
 
-                  {/* ── CHECKOUT CARD ───────────────────────────────────────── */}
+                  {/* CHECKOUT CARD */}
                   {pendingOrder && !loading && (
                     <div className="flex items-end gap-2 justify-start">
                       <div className="w-7 h-7 shrink-0" />
@@ -571,21 +464,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                   <div ref={bottomRef} />
                 </div>
 
-                {/* ── IMAGE PREVIEW BAR ────────────────────────────────────── */}
-                {imagePreview && (
-                  <div className="px-4 pb-2 shrink-0 flex items-center gap-2">
-                    <div className="relative">
-                      <img src={imagePreview} alt="Preview" className="h-16 w-16 object-cover rounded-xl border-2 border-orange-300" />
-                      <button
-                        onClick={() => { setImagePreview(null); setImagePending(null); }}
-                        className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-gray-900 text-white rounded-full text-[10px] font-black flex items-center justify-center"
-                      >×</button>
-                    </div>
-                    <p className="text-[10px] text-gray-500">Image ready — add a message or just send!</p>
-                  </div>
-                )}
-
-                {/* ── SUGGESTION CHIPS ─────────────────────────────────────── */}
+                {/* SUGGESTION CHIPS */}
                 {messages.length <= 1 && !loading && (
                   <div className="px-4 pb-2 flex gap-2 overflow-x-auto scrollbar-none shrink-0">
                     {SUGGESTIONS.map(s => (
@@ -597,60 +476,21 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                   </div>
                 )}
 
-                {/* ── INPUT BAR ────────────────────────────────────────────── */}
+                {/* INPUT BAR — text only */}
                 <div className="px-3 py-3 border-t border-gray-100 bg-white flex items-end gap-2 shrink-0">
-                  {/* Image attach */}
-                  <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageSelect} />
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors shrink-0"
-                    title="Send a food photo"
-                  >
-                    <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
-                      <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
-                    </svg>
-                  </button>
-
-                  {/* Text input */}
                   <textarea
                     ref={inputRef}
                     value={input}
                     onChange={e => setInput(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder={recording ? '🔴 Recording… tap mic to stop' : 'Ask Dal anything…'}
+                    placeholder="Ask Dal anything…"
                     rows={1}
-                    disabled={recording || audioLoading}
-                    className="flex-1 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 focus:outline-none focus:border-orange-300 resize-none leading-relaxed disabled:opacity-50"
+                    className="flex-1 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 focus:outline-none focus:border-orange-300 resize-none leading-relaxed"
                     style={{ maxHeight: '80px', overflowY: 'auto' }}
                   />
-
-                  {/* Voice button */}
-                  <button
-                    onPointerDown={startRecording}
-                    onPointerUp={stopRecording}
-                    onPointerLeave={stopRecording}
-                    disabled={audioLoading}
-                    className={
-                      'w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 ' +
-                      (recording ? 'bg-red-500 scale-110 shadow-lg shadow-red-500/40' :
-                       audioLoading ? 'bg-gray-300' :
-                       'bg-gray-100 text-gray-500 hover:bg-gray-200')
-                    }
-                    title="Hold to record voice"
-                  >
-                    {audioLoading ? (
-                      <div className="w-3.5 h-3.5 rounded-full border-2 border-gray-500 border-t-transparent animate-spin" />
-                    ) : (
-                      <svg width="15" height="15" fill="none" stroke={recording ? 'white' : 'currentColor'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
-                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
-                      </svg>
-                    )}
-                  </button>
-
-                  {/* Send button */}
                   <button
                     onClick={() => sendMessage()}
-                    disabled={(!input.trim() && !imagePending) || loading || recording}
+                    disabled={!input.trim() || loading}
                     className="w-9 h-9 rounded-full bg-orange-500 hover:bg-orange-400 disabled:opacity-40 flex items-center justify-center transition-colors shrink-0"
                   >
                     <svg width="16" height="16" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
@@ -658,21 +498,14 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                     </svg>
                   </button>
                 </div>
-
-                {/* Voice hint */}
-                {!recording && (
-                  <p className="text-center text-[9px] text-gray-400 pb-1.5 shrink-0">Hold 🎤 to speak · 📷 for food photos · Ask in Pidgin or English</p>
-                )}
-                {recording && (
-                  <p className="text-center text-[9px] text-red-500 font-black pb-1.5 shrink-0 animate-pulse">🔴 Recording… release mic to send</p>
-                )}
+                <p className="text-center text-[9px] text-gray-400 pb-1.5 shrink-0">Ask in Pidgin or English · Tap a suggestion above</p>
               </>
             )}
           </div>
         </div>
       )}
 
-      {/* ── FLOATING TRIGGER ─────────────────────────────────────────────────── */}
+      {/* FLOATING TRIGGER */}
       {!open && (
         <button
           onClick={() => setOpen(true)}
@@ -690,7 +523,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
             {pulse && (
               <div className="text-left">
                 <p className="font-black text-xs leading-none">Ask Dal</p>
-                <p className="text-orange-200 text-[9px] mt-0.5 leading-none">Voice · Photos · Orders</p>
+                <p className="text-orange-200 text-[9px] mt-0.5 leading-none">Food · Orders · Help</p>
               </div>
             )}
           </div>
