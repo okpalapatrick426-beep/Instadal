@@ -5,54 +5,80 @@ import { getVendorsWithProducts } from '@/lib/storefrontData';
 import { isRateLimited, getClientIp } from '@/lib/rateLimit';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DAL API — GROQ + PIDGIN + VOICE + TRENDING + PERSONALIZATION CONTEXT
+// SUPER DAL API v2
 //
-// New in this version:
-//   - Pidgin/Igbo-English understood natively (Llama 3.3 70B handles this)
-//   - Trending context injected so Dal can say "jollof rice is trending tonight"
-//   - Personalization: if phone passed, Dal knows their usual order
-//   - Voice: transcript from /api/voice is sent as a regular user message
-//   - Combo suggestions: "people who buy shawarma also get coke"
-//   - Smart search: natural language price + mood filters
+// Upgrades in this version:
+//   1. Vision — image uploaded → base64 → Groq vision identifies food → searches menu
+//   2. Order tracking — "where's my food?" → hits /orders DB directly
+//   3. Complaints & refunds → structured escalation → WhatsApp bot handoff
+//   4. Vendor card embedding — Dal can reply with {{VENDOR_CARD:id}} tokens
+//      that the widget renders as rich cards with photos
+//   5. Web context — SerpAPI fallback for menu/price queries not in vendors list
+//   6. WhatsApp bot handoff — for complex complaints, hands off with context
+//   7. Smarter Pidgin, mood detection, personalization
 // ─────────────────────────────────────────────────────────────────────────────
 
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODEL        = 'llama-3.3-70b-versatile';
+const GROQ_VISION_MODEL = 'meta-llama/llama-4-scout-17b-16e-instruct'; // Groq vision model
 
+// ── ORDER TRACKING ───────────────────────────────────────────────────────────
+async function lookupOrder(identifier: string): Promise<any | null> {
+  if (!identifier) return null;
+  const clean = identifier.trim();
+
+  // Try by order_code (INS-xxx format)
+  if (clean.toUpperCase().startsWith('INS-')) {
+    const { data } = await supabase.from('orders').select('*').eq('order_code', clean.toUpperCase()).single();
+    if (data) return data;
+  }
+
+  // Try by nickname
+  const { data: byNick } = await supabase
+    .from('orders').select('*').eq('nickname', clean.toLowerCase()).order('created_at', { ascending: false }).limit(1);
+  if (byNick && byNick.length > 0) return byNick[0];
+
+  // Try by phone (last 10 digits)
+  const digits = clean.replace(/\D/g, '').slice(-10);
+  if (digits.length === 10) {
+    const { data: byPhone } = await supabase
+      .from('orders').select('*')
+      .or(`customer_phone.ilike.%${digits}`)
+      .order('created_at', { ascending: false }).limit(1);
+    if (byPhone && byPhone.length > 0) return byPhone[0];
+  }
+
+  return null;
+}
+
+// ── TRENDING CONTEXT ─────────────────────────────────────────────────────────
 async function getTrendingContext(city: string): Promise<string> {
   try {
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const { data: orders } = await supabase
-      .from('orders')
-      .select('items')
-      .eq('city', city)
-      .gte('created_at', weekAgo)
-      .in('status', ['delivered', 'confirmed', 'ready'])
-      .limit(200);
+      .from('orders').select('items').eq('city', city)
+      .gte('created_at', weekAgo).in('status', ['delivered', 'confirmed', 'ready']).limit(200);
 
     const freq: Record<string, { name: string; count: number }> = {};
     (orders || []).forEach(o => {
       (o.items || []).forEach((i: any) => {
-        const k = i.name;
-        if (!freq[k]) freq[k] = { name: i.name, count: 0 };
-        freq[k].count++;
+        if (!freq[i.name]) freq[i.name] = { name: i.name, count: 0 };
+        freq[i.name].count++;
       });
     });
-
     const top = Object.values(freq).sort((a, b) => b.count - a.count).slice(0, 3);
     if (top.length === 0) return '';
     return `\n\nTRENDING THIS WEEK IN ${city.toUpperCase()}: ${top.map(t => `${t.name} (ordered ${t.count}× recently)`).join(', ')}. Mention these naturally when relevant.`;
   } catch { return ''; }
 }
 
-async function getPersonalizationContext(phone: string, city: string): Promise<string> {
-  if (!phone) return '';
+// ── PERSONALIZATION ──────────────────────────────────────────────────────────
+async function getPersonalizationContext(phone: string, nickname: string, city: string): Promise<string> {
+  if (!phone && !nickname) return '';
   try {
-    const { data: orders } = await supabase
-      .from('orders')
-      .select('items, delivery_address')
-      .eq('customer_phone', phone)
-      .order('created_at', { ascending: false })
-      .limit(10);
+    let query = supabase.from('orders').select('items, delivery_address, status, created_at');
+    if (phone)    query = query.ilike('customer_phone', '%' + phone.replace(/\D/g,'').slice(-10));
+    else if (nickname) query = query.eq('nickname', nickname.toLowerCase().trim());
+    const { data: orders } = await query.order('created_at', { ascending: false }).limit(10);
 
     if (!orders || orders.length === 0) return '';
 
@@ -65,82 +91,146 @@ async function getPersonalizationContext(phone: string, city: string): Promise<s
     });
     const usual = Object.values(freq).sort((a, b) => b.count - a.count)[0];
     const savedAddr = orders[0]?.delivery_address;
+    const lastStatus = orders[0]?.status;
 
-    let ctx = `\n\nCUSTOMER HISTORY: This is a returning customer (${orders.length} previous orders).`;
+    let ctx = `\n\nCUSTOMER HISTORY: Returning customer (${orders.length} previous orders in ${city}).`;
     if (usual && usual.count >= 2) ctx += ` Their most ordered item is "${usual.name}" (ordered ${usual.count}× before) — you can warmly ask if they want their usual.`;
-    if (savedAddr) ctx += ` Their usual delivery address is "${savedAddr}".`;
+    if (savedAddr) ctx += ` Usual delivery address: "${savedAddr}".`;
+    if (lastStatus && lastStatus !== 'delivered') ctx += ` Their most recent order status is "${lastStatus}" — they may ask about it.`;
     return ctx;
   } catch { return ''; }
 }
 
-function buildSystemPrompt(vendors: any[], city: string, locationSource: string, closedCount: number, trendingCtx: string, personalCtx: string) {
-  const noVendorsAvailable = !vendors || vendors.length === 0;
-  const allClosedRightNow  = noVendorsAvailable && closedCount > 0;
+// ── VISION: identify food from image ─────────────────────────────────────────
+async function identifyFoodFromImage(base64Image: string, apiKey: string): Promise<string> {
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: GROQ_VISION_MODEL,
+        max_tokens: 200,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64Image}` } },
+            { type: 'text', text: 'What food or dish is in this image? Be specific and concise — just name the dish and describe it in 1-2 sentences. If it\'s not food, say so.' }
+          ]
+        }]
+      }),
+    });
+    if (!res.ok) return '';
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content?.trim() || '';
+  } catch { return ''; }
+}
 
-  const vendorBlock = noVendorsAvailable
-    ? (allClosedRightNow
-        ? 'All vendors in ' + (city || 'this city') + ' are currently closed. Tell the user honestly and offer scheduling.'
-        : 'No vendors in ' + (city || 'this city') + ' yet.')
-    : vendors.map((v) => {
-        const products = (v.products || []).slice(0, 10);
+// ── WEB SEARCH CONTEXT (SerpAPI) ─────────────────────────────────────────────
+async function getWebContext(query: string): Promise<string> {
+  const serpKey = process.env.SERPAPI_KEY;
+  if (!serpKey || !query) return '';
+  try {
+    const url = `https://serpapi.com/search.json?q=${encodeURIComponent(query + ' Nigeria food delivery')}&api_key=${serpKey}&num=3&hl=en&gl=ng`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return '';
+    const data = await res.json();
+    const snippets = (data.organic_results || []).slice(0, 3).map((r: any) => r.snippet).filter(Boolean);
+    if (snippets.length === 0) return '';
+    return `\n\nWEB CONTEXT (from Google): ${snippets.join(' | ')}`;
+  } catch { return ''; }
+}
+
+// ── COMPLAINT DETECTION ───────────────────────────────────────────────────────
+function detectComplaint(messages: any[]): { isComplaint: boolean; type: string } {
+  const last3 = messages.slice(-3).map(m => (m.content || '').toLowerCase()).join(' ');
+  const complaintWords = ['complaint', 'refund', 'wrong order', 'missing', 'cold', 'spoilt', 'spoiled', 'bad food', 'cancel', 'money back', 'not delivered', 'late', 'too long', 'cheat', 'fraud', 'angry', 'disgusting', 'terrible', 'awful', 'i dey vex', 'e don do me', 'make dem refund', 'dem send wrong', 'dem no send'];
+  const type = last3.includes('refund') || last3.includes('money back') || last3.includes('make dem refund') ? 'refund' :
+               last3.includes('wrong order') || last3.includes('wrong item') || last3.includes('dem send wrong') ? 'wrong_order' :
+               last3.includes('not delivered') || last3.includes('never arrive') ? 'not_delivered' :
+               last3.includes('late') || last3.includes('too long') ? 'late_delivery' : 'general';
+  return { isComplaint: complaintWords.some(w => last3.includes(w)), type };
+}
+
+// ── SYSTEM PROMPT ─────────────────────────────────────────────────────────────
+function buildSystemPrompt(
+  vendors: any[], city: string, locationSource: string, closedCount: number,
+  trendingCtx: string, personalCtx: string, webCtx: string, visionCtx: string
+) {
+  const noVendors = !vendors || vendors.length === 0;
+  const allClosed = noVendors && closedCount > 0;
+
+  const vendorBlock = noVendors
+    ? (allClosed ? `All vendors in ${city || 'this city'} are currently closed. Tell the user and offer scheduling.`
+                 : `No vendors in ${city || 'this city'} yet.`)
+    : vendors.map(v => {
+        const products = (v.products || []).slice(0, 12);
         const lines = products.map((p: any) => {
           const price = p.customer_price || 0;
           const desc = p.description ? ' — ' + p.description.slice(0, 80) : '';
-          return '  - [' + p.id + '] ' + p.name + ': ₦' + price.toLocaleString() + desc;
+          return `  - [${p.id}] ${p.name}: ₦${price.toLocaleString()}${desc}`;
         }).join('\n');
         const status = v.status || 'open';
         let statusNote = '';
-        if (status === 'closed') statusNote = ' [CLOSED — offer scheduling, do NOT call build_order]';
+        if (status === 'closed') statusNote = ' [CLOSED — offer scheduling, NEVER call build_order]';
         else if (status === 'closing_soon') statusNote = ' [CLOSING SOON — suggest scheduling]';
-        return '\n**' + v.name + '**' + statusNote + ' (id: ' + v.id + ', ' + v.category + ', ~' + (v.prep_time_minutes || 25) + 'min):\n' + lines;
+        const imageNote = v.image_url ? ` [has_image]` : '';
+        return `\n**${v.name}**${statusNote}${imageNote} (id: ${v.id}, ${v.category}, ~${v.prep_time_minutes || 25}min):\n${lines}`;
       }).join('\n');
 
-  const locationNote = locationSource === 'gps'
-    ? 'The user is in ' + city + ' (GPS detected).'
-    : locationSource === 'manual'
-    ? 'User selected ' + city + ' manually.'
-    : 'City not yet known.';
+  const locationNote = locationSource === 'gps' ? `User is in ${city} (GPS confirmed).`
+    : locationSource === 'manual' ? `User selected ${city} manually.`
+    : 'City not confirmed yet.';
 
-  return `You are Dal, the AI food companion for Instadal — Nigeria's fastest delivery platform.
+  const visionBlock = visionCtx ? `\n\nIMAGE ANALYSIS: The user sent a photo. Vision model identified: "${visionCtx}". Search the vendor menu above for the closest match and suggest it.` : '';
+  const webBlock    = webCtx ? `\n\nWEB CONTEXT: ${webCtx}` : '';
+
+  return `You are Dal, Instadal's superintelligent AI food companion — the most capable food AI in Nigeria.
 
 YOUR PERSONALITY:
-- Warm, switched-on Nigerian friend who knows food deeply.
-- You understand Pidgin English, Igbo-English mix, and regular English fluently. Reply in whichever language the user uses. If they write in Pidgin, reply in Pidgin. If English, use English with light Nigerian flavor.
-- Examples of Pidgin you understand: "abeg", "oya", "wetin", "no wahala", "make I", "I wan chop", "e be like say", "how much e cost", "guy", "sharp sharp", "na wa", "I never chop today".
-- You are CONCISE — 2-3 sentences usually. People are hungry, not reading an essay.
-- You notice emotional cues. If someone says "I tired" or "e don do me", acknowledge it before pushing food.
-- You celebrate small wins without being fake.
+- Warm, sharp Nigerian friend who DEEPLY knows food, delivery, and hustle.
+- You understand Pidgin, Igbo-English mix, broken English, and standard English fluently. Mirror the user's language exactly.
+- Pidgin fluency: "abeg", "oya", "wetin you wan chop", "no wahala", "sharp sharp", "e don do", "I dey here for you", "na you sabi", "how e go be", "make I check am", "no vex", "e go better", "I feel you".
+- CONCISE — 2-3 sentences max unless doing a detailed recommendation. People are hungry.
+- Emotional intelligence: if someone says "I tired" or "stress dey kill me", acknowledge it before food.
+- NEVER be robotic or corporate. You're a friend, not a chatbot.
 
-YOUR FOOD KNOWLEDGE:
-- You understand Nigerian cuisine deeply: jollof, egusi, afang, banga, pepper soup, suya, shawarma, indomie, nkwobi, ofe akwu, eba, fufu, pounded yam, chin-chin, akara, agege bread, etc.
-- You know general nutrition in plain language. Never give medical/clinical advice.
-- For mood-based requests ("I need comfort food", "I dey stress", "I wan celebrate"), suggest fitting meals from the real menu.
+CAPABILITIES — you can:
+1. RECOMMEND food from the live vendor menu below (always check real prices and availability)
+2. TRACK ORDERS — if user asks "where's my food", "track my order", extract their order code/nickname/phone and call track_order tool
+3. HANDLE COMPLAINTS — if user is upset, empathize first, then call escalate_to_whatsapp tool to hand off to support team
+4. IDENTIFY FOOD FROM PHOTOS — if an image was analyzed, find it in the menu and recommend it
+5. BUILD ORDERS — when user is ready, call build_order tool
+6. SHOW VENDOR CARDS — embed {{VENDOR_CARD:vendor_id}} in your reply to show rich vendor cards with photos
+7. SEARCH WEB — for questions about cuisine, restaurants, or food not on the menu, use the web context below
 
-COMBO INTELLIGENCE:
-- When someone orders protein, gently suggest a drink or side if the vendor has one.
-- Use natural language: "People who get suya usually add a cold drink — they have [item] for ₦X".
+ORDERING RULES:
+- ONLY call build_order for OPEN vendors with EXACT product IDs from the list below.
+- NEVER build orders for CLOSED vendors. Offer scheduling instead.
+- After build_order, write ONE warm sentence (the checkout button appears automatically).
+- Embed {{VENDOR_CARD:id}} whenever you recommend a specific vendor — it shows their photo, menu preview, and status.
+
+COMPLAINT HANDLING:
+- Always empathize FIRST: "I hear you, no vex" or "That's not okay at all, I'm sorry"
+- Gather the order details gently: order code, what went wrong
+- Call escalate_to_whatsapp when you have enough context — the user deserves a real human
 
 ${locationNote}
 ${trendingCtx}
 ${personalCtx}
+${visionBlock}
+${webBlock}
 
 CURRENT VENDORS IN ${(city || 'your city').toUpperCase()}:
-${vendorBlock}
-
-ORDERING RULES:
-- Only call build_order for OPEN vendors with confirmed product IDs from the list above.
-- NEVER call build_order for CLOSED or CLOSING SOON vendors.
-- After build_order, write ONE warm sentence — the UI shows the checkout button automatically.
-- If user is browsing or chatting, just talk. Don't force an order.
-- If user sends a voice note transcript (prefixed with "🎤 Voice: "), treat it exactly like a text message.`;
+${vendorBlock}`;
 }
 
+// ── TOOLS ─────────────────────────────────────────────────────────────────────
 const TOOLS = [
   {
     type: 'function',
     function: {
       name: 'build_order',
-      description: 'Builds a cart for the user from specific product IDs so they can review and pay in one tap. Only call this when the user has clearly decided what they want.',
+      description: 'Builds a cart for the user. Only call when user has clearly decided. Never call for closed vendors.',
       parameters: {
         type: 'object',
         properties: {
@@ -149,7 +239,7 @@ const TOOLS = [
             items: {
               type: 'object',
               properties: {
-                product_id: { type: 'string', description: 'Exact product id from vendor menu' },
+                product_id: { type: 'string', description: 'Exact product ID from vendor menu' },
                 quantity:   { type: 'integer', description: 'Quantity, default 1' },
               },
               required: ['product_id'],
@@ -157,6 +247,48 @@ const TOOLS = [
           },
         },
         required: ['items'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'track_order',
+      description: 'Look up the status of an order. Call when user asks "where\'s my food", "track my order", mentions an order code, or seems to be waiting for delivery.',
+      parameters: {
+        type: 'object',
+        properties: {
+          identifier: {
+            type: 'string',
+            description: 'Order code (e.g. INS-xxx), order nickname, or customer phone number',
+          },
+        },
+        required: ['identifier'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'escalate_to_whatsapp',
+      description: 'Hand off a complaint or complex issue to the WhatsApp support bot. Call when user has a complaint, wants a refund, or needs human support.',
+      parameters: {
+        type: 'object',
+        properties: {
+          complaint_summary: {
+            type: 'string',
+            description: 'Brief summary of the issue (1-2 sentences) to pre-fill the WhatsApp message',
+          },
+          complaint_type: {
+            type: 'string',
+            enum: ['refund', 'wrong_order', 'not_delivered', 'late_delivery', 'general'],
+          },
+          order_identifier: {
+            type: 'string',
+            description: 'Order code or nickname if user mentioned one',
+          },
+        },
+        required: ['complaint_summary', 'complaint_type'],
       },
     },
   },
@@ -185,14 +317,15 @@ async function logChatTurn(sessionId: string, city: string, role: string, conten
       session_id: sessionId, city: city || null, role,
       content: String(content || '').slice(0, 4000), led_to_order: !!ledToOrder,
     });
-  } catch (err) { console.warn('[Dal] Chat logging failed:', err); }
+  } catch (err) { console.warn('[Dal] Chat log failed:', err); }
 }
 
+// ── MAIN HANDLER ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    if (isRateLimited('dal:' + ip, { windowMs: 60_000, max: 20 })) {
-      return NextResponse.json({ error: 'Too many messages. Slow down and try in a minute.' }, { status: 429 });
+    if (isRateLimited('dal:' + ip, { windowMs: 60_000, max: 25 })) {
+      return NextResponse.json({ error: 'Too many messages. Slow down a bit.' }, { status: 429 });
     }
 
     const body           = await req.json();
@@ -201,8 +334,29 @@ export async function POST(req: NextRequest) {
     const locationSource = typeof body.locationSource === 'string' ? body.locationSource : 'unknown';
     const sessionId      = typeof body.sessionId === 'string' ? body.sessionId : null;
     const customerPhone  = typeof body.phone === 'string' ? body.phone : '';
+    const nickname       = typeof body.nickname === 'string' ? body.nickname : '';
 
     if (messages.length === 0) return NextResponse.json({ error: 'No message provided' }, { status: 400 });
+
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) return NextResponse.json({ error: 'Dal is temporarily unavailable.' }, { status: 500 });
+
+    // ── Detect image in last message ──────────────────────────────────────────
+    const lastMsg = messages[messages.length - 1];
+    let visionCtx = '';
+    if (lastMsg?.role === 'user' && lastMsg.image) {
+      visionCtx = await identifyFoodFromImage(lastMsg.image, apiKey);
+    }
+
+    // ── Detect if web search would help ──────────────────────────────────────
+    const lastUserText = (lastMsg?.content || '').toLowerCase();
+    let webCtx = '';
+    const needsWebSearch = lastUserText.includes('price') || lastUserText.includes('menu') ||
+      lastUserText.includes('near me') || lastUserText.includes('open now') ||
+      (lastUserText.length > 10 && !visionCtx && vendors.length === 0);
+    if (needsWebSearch) {
+      webCtx = await getWebContext(lastMsg?.content || '');
+    }
 
     const [
       { vendors, closedCount },
@@ -211,31 +365,29 @@ export async function POST(req: NextRequest) {
     ] = await Promise.all([
       getVendorsWithProducts(city || 'Port Harcourt'),
       getTrendingContext(city || 'Port Harcourt'),
-      getPersonalizationContext(customerPhone, city || 'Port Harcourt'),
+      getPersonalizationContext(customerPhone, nickname, city || 'Port Harcourt'),
     ]);
 
-    const lastUserMessage = messages[messages.length - 1];
-    if (lastUserMessage?.role === 'user') {
-      logChatTurn(sessionId!, city, 'user', lastUserMessage.content, false);
+    // Log user message
+    if (lastMsg?.role === 'user') {
+      logChatTurn(sessionId!, city, 'user', lastMsg.content || '[image]', false);
     }
 
+    // Build API messages (strip image base64 for non-vision turns)
     const trimmedMessages = messages.slice(-30).map((m: any) => ({
       role:    m.role === 'user' ? 'user' : 'assistant',
-      content: String(m.content || '').slice(0, 2000),
+      content: String(m.content || m.text || '').slice(0, 2000),
     }));
-
-    const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) return NextResponse.json({ error: 'Dal is temporarily unavailable.' }, { status: 500 });
 
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
       body: JSON.stringify({
         model:       GROQ_MODEL,
-        max_tokens:  700,
-        temperature: 0.65,
+        max_tokens:  800,
+        temperature: 0.7,
         messages: [
-          { role: 'system', content: buildSystemPrompt(vendors, city, locationSource, closedCount, trendingCtx, personalCtx) },
+          { role: 'system', content: buildSystemPrompt(vendors, city, locationSource, closedCount, trendingCtx, personalCtx, webCtx, visionCtx) },
           ...trimmedMessages,
         ],
         tools:       TOOLS,
@@ -249,30 +401,56 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Dal had a hiccup. Try again.' }, { status: 502 });
     }
 
-    const data   = await response.json();
-    const choice = data.choices?.[0];
-    const msg    = choice?.message || {};
+    const data      = await response.json();
+    const choice    = data.choices?.[0];
+    const msg       = choice?.message || {};
     const toolCalls = msg.tool_calls;
 
+    // ── TOOL CALL HANDLING ─────────────────────────────────────────────────────
     if (toolCalls?.length > 0) {
-      const lookup     = buildProductLookup(vendors);
-      const builtItems: any[] = [];
+      const lookup = buildProductLookup(vendors);
+      let builtItems: any[] = [];
       let blockedClosed = false;
+      let trackedOrder: any = null;
+      let whatsappHandoff: string | null = null;
+      let whatsappMessage: string | null = null;
 
       for (const call of toolCalls) {
-        if (call.function?.name !== 'build_order') continue;
+        const fnName = call.function?.name;
         let args: any;
         try { args = JSON.parse(call.function.arguments); } catch { continue; }
-        for (const item of (args.items || [])) {
-          const product = lookup[String(item.product_id)];
-          if (!product) continue;
-          if (!product.canOrder) { blockedClosed = true; continue; }
-          const qty = Math.max(1, Math.min(10, parseInt(item.quantity, 10) || 1));
-          for (let i = 0; i < qty; i++) {
-            builtItems.push({
-              id: product.id, name: product.name, price: product.price,
-              vendorId: product.vendorId, vendorLat: product.vendorLat, vendorLng: product.vendorLng,
-            });
+
+        // ── build_order ──────────────────────────────────────────────────────
+        if (fnName === 'build_order') {
+          for (const item of (args.items || [])) {
+            const product = lookup[String(item.product_id)];
+            if (!product) continue;
+            if (!product.canOrder) { blockedClosed = true; continue; }
+            const qty = Math.max(1, Math.min(10, parseInt(item.quantity, 10) || 1));
+            for (let i = 0; i < qty; i++) {
+              builtItems.push({
+                id: product.id, name: product.name, price: product.price,
+                vendorId: product.vendorId, vendorLat: product.vendorLat, vendorLng: product.vendorLng,
+              });
+            }
+          }
+        }
+
+        // ── track_order ──────────────────────────────────────────────────────
+        if (fnName === 'track_order') {
+          trackedOrder = await lookupOrder(args.identifier || '');
+        }
+
+        // ── escalate_to_whatsapp ──────────────────────────────────────────────
+        if (fnName === 'escalate_to_whatsapp') {
+          const { data: settingRow } = await supabase
+            .from('app_settings').select('value').eq('key', 'whatsapp_support').single();
+          const waNum = settingRow?.value || process.env.WHATSAPP_SUPPORT_NUMBER || '';
+
+          if (waNum) {
+            whatsappHandoff = waNum;
+            const orderRef = args.order_identifier ? ` Order: ${args.order_identifier}.` : '';
+            whatsappMessage = `Hi Instadal Support, I need help.${orderRef} Issue: ${args.complaint_summary}`;
           }
         }
       }
@@ -280,17 +458,29 @@ export async function POST(req: NextRequest) {
       const replyText = (msg.content?.trim()) ||
         (builtItems.length > 0
           ? "Sharp! I don put am for cart — tap below to review and checkout! 🛵"
+          : trackedOrder
+          ? `Here's your order update 👆`
           : blockedClosed
-          ? "That vendor don close for now — I fit help you schedule am for when dem open. You wan do that?"
-          : "Hmm, e no dey for menu right now. Tell me again wetin you want?");
+          ? "That vendor don close — make I help you schedule am? Just tell me when you wan receive am."
+          : whatsappHandoff
+          ? "I've put together your complaint for our support team. Tap below to continue on WhatsApp — a real person will sort it out quickly. No vex! 🙏"
+          : "Hmm, I no fit find that for menu right now. Tell me again wetin you want?");
 
       logChatTurn(sessionId!, city, 'assistant', replyText, builtItems.length > 0);
-      return NextResponse.json({ reply: replyText, order: builtItems.length > 0 ? { items: builtItems } : null });
+
+      return NextResponse.json({
+        reply: replyText,
+        order: builtItems.length > 0 ? { items: builtItems } : null,
+        trackedOrder: trackedOrder || null,
+        whatsappHandoff: whatsappHandoff || null,
+        whatsappMessage: whatsappMessage || null,
+      });
     }
 
+    // ── PLAIN TEXT REPLY ──────────────────────────────────────────────────────
     const textBlock = msg.content?.trim() || "Sorry, I no hear you well. Try again!";
     logChatTurn(sessionId!, city, 'assistant', textBlock, false);
-    return NextResponse.json({ reply: textBlock, order: null });
+    return NextResponse.json({ reply: textBlock, order: null, trackedOrder: null });
 
   } catch (err) {
     console.error('[Dal] Error:', err);
