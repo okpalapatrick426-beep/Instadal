@@ -2,14 +2,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 
-const fmt  = (n) => Number(n || 0).toLocaleString('en-NG');
-const fmtN = (n) => '\u20a6' + fmt(n);
-const pct  = (n) => '' + (n != null ? n : 0) + '%';
-const ago  = (iso) => {
-  if (!iso) return '\u2014';
-  const d = Math.floor((Date.now() - new Date(iso)) / 86400000);
-  return d === 0 ? 'Today' : d === 1 ? 'Yesterday' : d + 'd ago';
-};
+const fmt  = function(n) { return Number(n || 0).toLocaleString('en-NG'); };
+const fmtN = function(n) { return '\u20a6' + fmt(n); };
+const pct  = function(n) { return '' + (n != null ? n : 0) + '%'; };
 
 const STATUS_COLORS = {
   pending:          'text-yellow-400',
@@ -150,11 +145,11 @@ function VendorTable({ vendors }) {
   if (!vendors || vendors.length === 0) return <p className="text-gray-600 text-sm">No vendor data for this period.</p>;
   const sorted = vendors.slice().sort(function(a, b) { return (b[sort] || 0) - (a[sort] || 0); });
   const cols = [
-    { key: 'grossRevenue',   label: 'Revenue',     fmt: fmtN },
-    { key: 'confirmRate',    label: 'Confirm %',   fmt: pct },
-    { key: 'avgConfirmMins', label: 'Avg confirm', fmt: function(v) { return v != null ? v + 'm' : '\u2014'; } },
-    { key: 'issueRate',      label: 'Issue %',     fmt: pct },
-    { key: 'margin',         label: 'Our margin',  fmt: fmtN },
+    { key: 'grossRevenue',   label: 'Revenue',     fn: fmtN },
+    { key: 'confirmRate',    label: 'Confirm %',   fn: pct },
+    { key: 'avgConfirmMins', label: 'Avg confirm', fn: function(v) { return v != null ? v + 'm' : '\u2014'; } },
+    { key: 'issueRate',      label: 'Issue %',     fn: pct },
+    { key: 'margin',         label: 'Our margin',  fn: fmtN },
   ];
   return (
     <div className="overflow-x-auto">
@@ -166,8 +161,7 @@ function VendorTable({ vendors }) {
               return (
                 <th key={c.key}
                   className={'text-right py-2 px-2 font-bold cursor-pointer transition-colors ' + (sort === c.key ? 'text-orange-400' : 'hover:text-gray-400')}
-                  onClick={function() { setSort(c.key); }}
-                >{c.label}</th>
+                  onClick={function() { setSort(c.key); }}>{c.label}</th>
               );
             })}
           </tr>
@@ -181,11 +175,11 @@ function VendorTable({ vendors }) {
                   <p className="text-gray-600">{v.city} · {v.category}</p>
                 </td>
                 {cols.map(function(c) {
-                  const isIssue = c.key === 'issueRate' && (v[c.key] || 0) > 15;
-                  const isGoodConfirm = c.key === 'confirmRate' && (v[c.key] || 0) > 80;
+                  const isIssue   = c.key === 'issueRate'   && (v[c.key] || 0) > 15;
+                  const isGood    = c.key === 'confirmRate' && (v[c.key] || 0) > 80;
                   return (
-                    <td key={c.key} className={'text-right px-2 py-2 ' + (isIssue ? 'text-red-400' : isGoodConfirm ? 'text-green-400' : 'text-gray-300')}>
-                      {c.fmt(v[c.key])}
+                    <td key={c.key} className={'text-right px-2 py-2 ' + (isIssue ? 'text-red-400' : isGood ? 'text-green-400' : 'text-gray-300')}>
+                      {c.fn(v[c.key])}
                     </td>
                   );
                 })}
@@ -199,13 +193,13 @@ function VendorTable({ vendors }) {
 }
 
 export default function AnalyticsDashboard() {
-  const router  = useRouter();
-  const [data,     setData]     = useState(null);
-  const [loading,  setLoading]  = useState(true);
-  const [error,    setError]    = useState('');
-  const [from,     setFrom]     = useState(function() { return new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10); });
-  const [to,       setTo]       = useState(function() { return new Date().toISOString().slice(0, 10); });
-  const [tab,      setTab]      = useState('overview');
+  const router = useRouter();
+  const [data,    setData]    = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error,   setError]   = useState('');
+  const [from, setFrom] = useState(function() { return new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10); });
+  const [to,   setTo]   = useState(function() { return new Date().toISOString().slice(0, 10); });
+  const [tab,  setTab]  = useState('overview');
 
   const load = useCallback(function() {
     setLoading(true); setError('');
@@ -228,7 +222,26 @@ export default function AnalyticsDashboard() {
 
   useEffect(function() { load(); }, [load]);
 
-  const isSuperAdmin = data && data.meta && data.meta.role === 'super';
+  const isSuperAdmin      = data && data.meta && data.meta.role === 'super';
+  const overview          = (data && data.overview)          || {};
+  const dailyTrend        = (data && data.dailyTrend)        || [];
+  const hourlyHeatmap     = (data && data.hourlyHeatmap)     || null;
+  const funnel            = (data && data.funnel)            || null;
+  const cohort            = (data && data.cohort)            || {};
+  const topCustomers      = (data && data.topCustomers)      || [];
+  const vendorPerformance = (data && data.vendorPerformance) || [];
+  const zoneBreakdown     = (data && data.zoneBreakdown)     || null;
+  const riderPerformance  = (data && data.riderPerformance)  || [];
+  const metaZone          = (data && data.meta && data.meta.zone) || 'all';
+
+  const riderTimes = riderPerformance.map(function(r) { return r.avgDeliveryMins; }).filter(Boolean);
+  const avgRiderTime = riderTimes.length
+    ? Math.round(riderTimes.reduce(function(a, b) { return a + b; }, 0) / riderTimes.length) + 'm'
+    : '\u2014';
+
+  const topRider   = riderPerformance[0] || null;
+  const firstTrend = dailyTrend[0] || null;
+  const lastTrend  = dailyTrend[dailyTrend.length - 1] || null;
 
   const tabs = [
     { id: 'overview',  label: 'Overview' },
@@ -236,28 +249,8 @@ export default function AnalyticsDashboard() {
     { id: 'vendors',   label: 'Merchants' },
     { id: 'riders',    label: 'Riders' },
     { id: 'ops',       label: 'Ops' },
+    { id: 'behavior',  label: 'Behavior \u2197', external: true },
   ];
-
-  // Safe accessors — no optional chaining
-  const overview         = (data && data.overview)         || {};
-  const dailyTrend       = (data && data.dailyTrend)       || [];
-  const hourlyHeatmap    = (data && data.hourlyHeatmap)    || null;
-  const funnel           = (data && data.funnel)           || null;
-  const cohort           = (data && data.cohort)           || {};
-  const topCustomers     = (data && data.topCustomers)     || [];
-  const vendorPerformance= (data && data.vendorPerformance)|| [];
-  const zoneBreakdown    = (data && data.zoneBreakdown)    || null;
-  const riderPerformance = (data && data.riderPerformance) || [];
-  const metaZone         = (data && data.meta && data.meta.zone) || 'all';
-
-  const riderTimes = riderPerformance.map(function(r) { return r.avgDeliveryMins; }).filter(Boolean);
-  const avgRiderTime = riderTimes.length
-    ? Math.round(riderTimes.reduce(function(a, b) { return a + b; }, 0) / riderTimes.length) + 'm'
-    : '\u2014';
-
-  const topRider     = riderPerformance[0] || null;
-  const firstTrend   = dailyTrend[0] || null;
-  const lastTrend    = dailyTrend[dailyTrend.length - 1] || null;
 
   return (
     <div className="min-h-screen bg-gray-950 text-white">
@@ -280,11 +273,20 @@ export default function AnalyticsDashboard() {
         </div>
       </header>
 
-      <div className="border-b border-gray-800 px-6 flex gap-1">
+      <div className="border-b border-gray-800 px-6 flex gap-1 overflow-x-auto">
         {tabs.map(function(t) {
+          if (t.external) {
+            return (
+              <button key={t.id}
+                onClick={function() { router.push('/admin/analytics/behavior'); }}
+                className="py-3 px-4 text-xs font-black transition-colors border-b-2 border-transparent text-purple-400 hover:text-purple-300 whitespace-nowrap">
+                {t.label}
+              </button>
+            );
+          }
           return (
             <button key={t.id} onClick={function() { setTab(t.id); }}
-              className={'py-3 px-4 text-xs font-black transition-colors border-b-2 ' + (tab === t.id ? 'border-orange-500 text-white' : 'border-transparent text-gray-600 hover:text-gray-400')}>
+              className={'py-3 px-4 text-xs font-black transition-colors border-b-2 whitespace-nowrap ' + (tab === t.id ? 'border-orange-500 text-white' : 'border-transparent text-gray-600 hover:text-gray-400')}>
               {t.label}
             </button>
           );
@@ -342,7 +344,7 @@ export default function AnalyticsDashboard() {
                   <KpiCard label="Total customers"  value={fmt(cohort.total)}      color="text-blue-400" />
                   <KpiCard label="Repeat customers" value={fmt(cohort.repeat)}     sub={pct(cohort.repeatRate) + ' repeat rate'} color="text-green-400" />
                   <KpiCard label="One-time"         value={fmt(cohort.oneTime)}    color="text-gray-400" />
-                  <KpiCard label="Repeat rate"      value={pct(cohort.repeatRate)} sub="Target: 40%+"    color={(cohort.repeatRate || 0) >= 40 ? 'text-green-400' : 'text-yellow-400'} />
+                  <KpiCard label="Repeat rate"      value={pct(cohort.repeatRate)} sub="Target: 40%+" color={(cohort.repeatRate || 0) >= 40 ? 'text-green-400' : 'text-yellow-400'} />
                 </div>
 
                 <Section title="Peak order hours">
@@ -406,7 +408,6 @@ export default function AnalyticsDashboard() {
                   <KpiCard label="Top scorer"    value={topRider ? topRider.name : '\u2014'} sub={topRider ? ('Score: ' + topRider.score + '/100') : ''} color="text-green-400" />
                   <KpiCard label="Avg delivery"  value={avgRiderTime} color="text-yellow-400" />
                 </div>
-
                 <Section title="Rider performance scores">
                   <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
                     {riderPerformance.length === 0 ? (
@@ -414,11 +415,9 @@ export default function AnalyticsDashboard() {
                     ) : (
                       <div className="space-y-4">
                         {riderPerformance.map(function(r) {
-                          const scoreColor = r.score >= 80 ? 'text-green-400' : r.score >= 60 ? 'text-yellow-400' : 'text-red-400';
-                          const barColor   = r.score >= 80 ? 'bg-green-500' : r.score >= 60 ? 'bg-yellow-500' : 'bg-red-500';
-                          const speedLabel = r.avgDeliveryMins
-                            ? (r.avgDeliveryMins <= 30 ? 'Excellent' : r.avgDeliveryMins <= 45 ? 'Good' : 'Slow')
-                            : 'N/A';
+                          const sc = r.score >= 80 ? 'text-green-400' : r.score >= 60 ? 'text-yellow-400' : 'text-red-400';
+                          const bc = r.score >= 80 ? 'bg-green-500'  : r.score >= 60 ? 'bg-yellow-500'  : 'bg-red-500';
+                          const sp = r.avgDeliveryMins ? (r.avgDeliveryMins <= 30 ? 'Excellent' : r.avgDeliveryMins <= 45 ? 'Good' : 'Slow') : 'N/A';
                           return (
                             <div key={r.id} className="space-y-1.5">
                               <div className="flex items-center justify-between">
@@ -427,16 +426,16 @@ export default function AnalyticsDashboard() {
                                   <p className="text-xs text-gray-500">{r.zone || 'All zones'} · {r.delivered}/{r.assigned} delivered · {r.avgDeliveryMins ? ('avg ' + r.avgDeliveryMins + 'm') : 'no times yet'}</p>
                                 </div>
                                 <div className="text-right">
-                                  <span className={'text-lg font-black ' + scoreColor}>{r.score}</span>
+                                  <span className={'text-lg font-black ' + sc}>{r.score}</span>
                                   <p className="text-gray-600 text-[10px]">/100</p>
                                 </div>
                               </div>
                               <div className="bg-gray-800 rounded-full h-2">
-                                <div className={'h-full rounded-full transition-all ' + barColor} style={{ width: r.score + '%' }} />
+                                <div className={'h-full rounded-full transition-all ' + bc} style={{ width: r.score + '%' }} />
                               </div>
                               <div className="flex gap-4 text-[10px] text-gray-600">
                                 <span>Completion: <span className="text-gray-400 font-bold">{r.completionRate}%</span></span>
-                                <span>Speed: <span className="text-gray-400 font-bold">{speedLabel}</span></span>
+                                <span>Speed: <span className="text-gray-400 font-bold">{sp}</span></span>
                               </div>
                             </div>
                           );
@@ -456,19 +455,16 @@ export default function AnalyticsDashboard() {
                   <KpiCard label="In progress" value={fmt((overview.totalOrders || 0) - (overview.deliveredOrders || 0) - (overview.cancelledOrders || 0))} color="text-orange-400" />
                   <KpiCard label="Total GMV"   value={fmtN(overview.gmv)} color="text-white" />
                 </div>
-
                 <Section title="Order funnel">
                   <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
                     <FunnelViz funnel={funnel} />
                   </div>
                 </Section>
-
                 <Section title="Revenue by day (GMV)">
                   <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
                     <BarChart data={dailyTrend.slice(-14)} valueKey="gmv" labelKey="date" color="bg-green-600" formatValue={fmtN} />
                   </div>
                 </Section>
-
                 <Section title="Peak order hours">
                   <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
                     <HeatmapRow hourlyData={hourlyHeatmap} />
