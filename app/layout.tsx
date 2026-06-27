@@ -1,4 +1,5 @@
 import { CartProvider } from './CartContext';
+import DalFloating from './components/DalFloating';
 import ServiceWorkerRegistrar from './components/ServiceWorkerRegistrar';
 import AnalyticsTracker from './components/AnalyticsTracker';
 import './globals.css';
@@ -64,7 +65,9 @@ export default function RootLayout({ children }) {
         </CartProvider>
         <ServiceWorkerRegistrar />
         <AnalyticsTracker />
+        <DalFloating />
       </body>
     </html>
   );
 }
+
