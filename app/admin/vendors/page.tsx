@@ -175,6 +175,10 @@ export default function AdminVendors() {
                   >
                     {v.is_active ? 'Active' : 'Inactive'}
                   </button>
+                  <a href={`/admin/vendor-manage?vendor_id=${v.id}&vendor_name=${encodeURIComponent(v.name)}`}
+                    className="px-2.5 py-1.5 bg-blue-900/40 hover:bg-blue-800/60 text-blue-400 text-[10px] font-black rounded-lg transition-colors">
+                    Manage
+                  </a>
                   <button onClick={() => openEdit(v)} className="text-gray-500 hover:text-white transition-colors p-1.5">
                     {icons.edit}
                   </button>
@@ -292,3 +296,4 @@ export default function AdminVendors() {
     </div>
   );
 }
+
