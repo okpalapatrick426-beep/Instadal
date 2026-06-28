@@ -3,13 +3,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { checkAdmin } from '@/lib/checkAdmin';
 
-export async function GET() {
-  if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+export async function GET(req: NextRequest) {
+  const url = new URL(req.url);
+  const publicCity = url.searchParams.get('city'); // public endpoint — no auth needed when city is passed
 
-  const { data: banners, error } = await supabase
-    .from('banners')
-    .select('*')
-    .order('display_order');
+  if (!publicCity && !await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  let query = supabase.from('banners').select('*').order('display_order');
+  if (publicCity) {
+    // Public: only return active banners for this city OR global banners (city_zone is null)
+    query = query.eq('is_active', true).or(`city_zone.is.null,city_zone.eq.${publicCity}`);
+  }
+  const { data: banners, error } = await query;
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ banners: banners || [] });
@@ -18,7 +23,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { title, subtitle, bg_class, display_order, image_url, image_position, link_type, link_target } = await req.json();
+  const { title, subtitle, bg_class, display_order, image_url, image_position, link_type, link_target, city_zone } = await req.json();
   if (!title && !image_url) {
     return NextResponse.json({ error: 'Provide a title or an image' }, { status: 400 });
   }
@@ -41,6 +46,7 @@ export async function POST(req: NextRequest) {
       image_position: image_position || '50% 50%',
       link_type: safeLinkType,
       link_target: safeLinkType === 'none' ? null : (link_target || null),
+      city_zone: city_zone || null, // null = show in ALL cities
     })
     .select().single();
 
@@ -51,7 +57,7 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   if (!await checkAdmin()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { id, title, subtitle, bg_class, display_order, image_url, image_position, link_type, link_target } = await req.json();
+  const { id, title, subtitle, bg_class, display_order, image_url, image_position, link_type, link_target, city_zone } = await req.json();
 
   const safeLinkType = ['vendor', 'url'].includes(link_type) ? link_type : 'none';
   if (safeLinkType === 'vendor' && link_target) {
@@ -70,6 +76,7 @@ export async function PUT(req: NextRequest) {
       image_position: image_position || '50% 50%',
       link_type: safeLinkType,
       link_target: safeLinkType === 'none' ? null : (link_target || null),
+      city_zone: city_zone || null,
     })
     .eq('id', id);
 
@@ -100,3 +107,4 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ success: true });
 }
+
