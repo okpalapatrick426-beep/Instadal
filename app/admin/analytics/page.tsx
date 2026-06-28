@@ -316,7 +316,9 @@ export default function InstadalAnalytics() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <StatCard label="Total GMV" value={fmtN(ov.gmv)} sub={`${fmt(ov.deliveredGmv)} delivered`} spark={dailySpark} color="text-orange-400" badge="Revenue" />
                   <StatCard label="Total Orders" value={fmt(ov.totalOrders)} sub={`${ov.deliveryRate}% delivery rate`} spark={orderSpark} color="text-white" />
-                  <StatCard label="Instadal Margin" value={fmtN(ov.instadalMargin)} sub={`${ov.marginRate}% of GMV`} color="text-green-400" />
+                  <StatCard label="Instadal Income" value={fmtN(ov.instadalMargin)}
+                    sub={`${ov.marginRate}% of GMV · ₦${Number(ov.productMargin||0).toLocaleString('en-NG')} markup + ₦${Number(ov.deliveryFeeIncome||0).toLocaleString('en-NG')} delivery`}
+                    color="text-green-400" badge="Total Income" />
                   <StatCard label="Avg Order Value" value={fmtN(ov.avgOrderValue)} sub={`${fmt(ov.cancelledOrders)} cancelled`} color="text-blue-400" />
                 </div>
 
@@ -619,3 +621,4 @@ export default function InstadalAnalytics() {
     </div>
   );
 }
+
