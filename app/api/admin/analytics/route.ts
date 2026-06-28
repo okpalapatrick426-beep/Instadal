@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     // ── 1. Raw orders in range ──────────────────────────────────────────────
     const ordersQuery = supabase
       .from('orders')
-      .select('id, status, total_amount, city, created_at, delivered_at, customer_phone, customer_name, vendor_ids')
+      .select('id, status, total_amount, delivery_fee, city, created_at, delivered_at, customer_phone, customer_name, vendor_ids')
       .gte('created_at', fromTs)
       .lte('created_at', toTs);
 
@@ -53,10 +53,14 @@ export async function GET(req: NextRequest) {
       const pct = (sl.vendors && sl.vendors.payout_percentage) ? sl.vendors.payout_percentage : 70;
       return s + (sl.subtotal || 0) * (pct / 100);
     }, 0);
-    const instadalMargin = allSlices.reduce((s, sl) => {
+    // Instadal income = product markup margin + 100% of delivery fees
+    // Delivery fees are pure Instadal income — vendors never share in them
+    const totalDeliveryFees = allOrders.reduce((s, o) => s + (o.delivery_fee || 0), 0);
+    const productMargin = allSlices.reduce((s, sl) => {
       const pct = (sl.vendors && sl.vendors.payout_percentage) ? sl.vendors.payout_percentage : 70;
       return s + (sl.subtotal || 0) * (1 - pct / 100);
     }, 0);
+    const instadalMargin = productMargin + totalDeliveryFees;
 
     // ── 3. Daily trend ──────────────────────────────────────────────────────
     const dayMap: Record<string, any> = {};
@@ -221,6 +225,8 @@ export async function GET(req: NextRequest) {
         avgOrderValue:   Math.round(avgOrderValue),
         vendorPayout:    Math.round(totalVendorPayout),
         instadalMargin:  Math.round(instadalMargin),
+        productMargin:   Math.round(productMargin),
+        deliveryFeeIncome: Math.round(totalDeliveryFees),
         marginRate:      gmv ? Math.round((instadalMargin / gmv) * 100) : 0,
       },
       dailyTrend,
@@ -237,3 +243,4 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Analytics failed: ' + (err.message || 'unknown') }, { status: 500 });
   }
 }
+
