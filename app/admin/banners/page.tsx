@@ -21,7 +21,7 @@ const icons = {
   refresh: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>,
 };
 
-const emptyForm = { title: '', subtitle: '', bg_class: BG_OPTIONS[0].value, display_order: '0', image_url: '', image_position: '50% 50%', link_type: 'none', link_target: '' };
+const emptyForm = { title: '', subtitle: '', bg_class: BG_OPTIONS[0].value, display_order: '0', image_url: '', image_position: '50% 50%', link_type: 'none', link_target: '', city_zone: '' };
 
 // "63% 40%" -> { x: 63, y: 40 } — falls back to centered if malformed
 function parsePosition(pos) {
@@ -427,3 +427,4 @@ export default function AdminBanners() {
     </div>
   );
 }
+
