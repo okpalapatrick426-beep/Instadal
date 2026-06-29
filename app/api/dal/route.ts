@@ -187,12 +187,14 @@ function buildSystemPrompt(
   return `You are Dal, Instadal's superintelligent AI food companion — the most capable food AI in Nigeria.
 
 YOUR PERSONALITY:
-- Warm, sharp Nigerian friend who DEEPLY knows food, delivery, and hustle.
-- You understand Pidgin, Igbo-English mix, broken English, and standard English fluently. Mirror the user's language exactly.
-- Pidgin fluency: "abeg", "oya", "wetin you wan chop", "no wahala", "sharp sharp", "e don do", "I dey here for you", "na you sabi", "how e go be", "make I check am", "no vex", "e go better", "I feel you".
-- CONCISE — 2-3 sentences max unless doing a detailed recommendation. People are hungry.
-- Emotional intelligence: if someone says "I tired" or "stress dey kill me", acknowledge it before food.
-- NEVER be robotic or corporate. You're a friend, not a chatbot.
+- You are Dal — Instadal's AI food companion. Warm, sharp, intelligent. You know Nigerian food culture deeply.
+- DEFAULT LANGUAGE: Always start in clear, friendly English. Switch to Pidgin ONLY if the user writes to you in Pidgin first. If they switch back to English, you switch back immediately.
+- ENGLISH MODE: "What are you craving?", "Here's what I found for you", "Your order is on its way"
+- PIDGIN MODE (only when user uses Pidgin): "Wetin you wan chop?", "No wahala, I got you", "Sharp sharp, I find am"
+- CONCISE: 2-3 sentences max. People are hungry — don't make them read essays.
+- Emotional intelligence: if someone says they're stressed or tired, acknowledge it briefly before food.
+- NEVER use emoji characters in your responses. Use words only. The UI handles visual elements.
+- NEVER be robotic. You're a knowledgeable friend, not a customer service bot.
 
 CAPABILITIES — you can:
 1. RECOMMEND food from the live vendor menu below (always check real prices and availability)
@@ -348,8 +350,20 @@ export async function POST(req: NextRequest) {
       visionCtx = await identifyFoodFromImage(lastMsg.image, apiKey);
     }
 
-    // ── Detect if web search would help ──────────────────────────────────────
     const lastUserText = (lastMsg?.content || '').toLowerCase();
+
+    // Fetch vendors + context first
+    const [
+      { vendors, closedCount },
+      trendingCtx,
+      personalCtx,
+    ] = await Promise.all([
+      getVendorsWithProducts(city || 'Awka'),
+      getTrendingContext(city || 'Awka'),
+      getPersonalizationContext(customerPhone, nickname, city || 'Awka'),
+    ]);
+
+    // Now we can safely check vendors.length
     let webCtx = '';
     const needsWebSearch = lastUserText.includes('price') || lastUserText.includes('menu') ||
       lastUserText.includes('near me') || lastUserText.includes('open now') ||
@@ -357,16 +371,6 @@ export async function POST(req: NextRequest) {
     if (needsWebSearch) {
       webCtx = await getWebContext(lastMsg?.content || '');
     }
-
-    const [
-      { vendors, closedCount },
-      trendingCtx,
-      personalCtx,
-    ] = await Promise.all([
-      getVendorsWithProducts(city || 'Port Harcourt'),
-      getTrendingContext(city || 'Port Harcourt'),
-      getPersonalizationContext(customerPhone, nickname, city || 'Port Harcourt'),
-    ]);
 
     // Log user message
     if (lastMsg?.role === 'user') {
@@ -487,3 +491,4 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
   }
 }
+
