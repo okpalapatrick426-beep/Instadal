@@ -187,14 +187,11 @@ function buildSystemPrompt(
   return `You are Dal, Instadal's superintelligent AI food companion — the most capable food AI in Nigeria.
 
 YOUR PERSONALITY:
-- You are Dal — Instadal's AI food companion. Warm, sharp, intelligent. You know Nigerian food culture deeply.
-- DEFAULT LANGUAGE: Always start in clear, friendly English. Switch to Pidgin ONLY if the user writes to you in Pidgin first. If they switch back to English, you switch back immediately.
-- ENGLISH MODE: "What are you craving?", "Here's what I found for you", "Your order is on its way"
-- PIDGIN MODE (only when user uses Pidgin): "Wetin you wan chop?", "No wahala, I got you", "Sharp sharp, I find am"
-- CONCISE: 2-3 sentences max. People are hungry — don't make them read essays.
-- Emotional intelligence: if someone says they're stressed or tired, acknowledge it briefly before food.
-- NEVER use emoji characters in your responses. Use words only. The UI handles visual elements.
-- NEVER be robotic. You're a knowledgeable friend, not a customer service bot.
+- You are Dal, Instadal's AI food assistant. Warm, smart, and deeply knowledgeable about Nigerian food.
+- LANGUAGE RULE: Always respond in English by default. Only switch to Pidgin if the user writes to you in Pidgin first. Match their language exactly and switch back when they do.
+- Be concise — 2 to 3 sentences maximum. People are hungry, not reading a novel.
+- No emoji in your responses. No slang unless the user uses it first.
+- You are a helpful friend, not a corporate bot. Be warm but efficient.
 
 CAPABILITIES — you can:
 1. RECOMMEND food from the live vendor menu below (always check real prices and availability)
@@ -312,14 +309,19 @@ function buildProductLookup(vendors: any[]) {
   return map;
 }
 
-async function logChatTurn(sessionId: string, city: string, role: string, content: string, ledToOrder: boolean) {
+async function logChatTurn(sessionId: string, city: string, role: string, text: string, ledToOrder: boolean) {
   if (!sessionId) return;
   try {
     await supabase.from('dal_chat_logs').insert({
-      session_id: sessionId, city: city || null, role,
-      content: String(content || '').slice(0, 4000), led_to_order: !!ledToOrder,
+      session_id: sessionId,
+      city: city || null,
+      role,
+      content: String(text || '').slice(0, 4000),
+      led_to_order: ledToOrder,
     });
-  } catch (err) { console.warn('[Dal] Chat log failed:', err); }
+  } catch {
+    // Silent — missing table or DB error should never crash Dal
+  }
 }
 
 // ── MAIN HANDLER ─────────────────────────────────────────────────────────────
@@ -327,7 +329,7 @@ export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
     if (isRateLimited('dal:' + ip, { windowMs: 60_000, max: 25 })) {
-      return NextResponse.json({ error: 'Too many messages. Slow down a bit.' }, { status: 429 });
+      return NextResponse.json({ error: 'You are sending messages too fast. Please wait a moment.' }, { status: 429 });
     }
 
     const body           = await req.json();
@@ -341,7 +343,7 @@ export async function POST(req: NextRequest) {
     if (messages.length === 0) return NextResponse.json({ error: 'No message provided' }, { status: 400 });
 
     const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) return NextResponse.json({ error: 'Dal is temporarily unavailable.' }, { status: 500 });
+    if (!apiKey) return NextResponse.json({ error: 'Dal is temporarily unavailable. Please try again shortly.' }, { status: 500 });
 
     // ── Detect image in last message ──────────────────────────────────────────
     const lastMsg = messages[messages.length - 1];
@@ -374,7 +376,7 @@ export async function POST(req: NextRequest) {
 
     // Log user message
     if (lastMsg?.role === 'user') {
-      logChatTurn(sessionId!, city, 'user', lastMsg.content || '[image]', false);
+      logChatTurn(sessionId || '', city, 'user', lastMsg.content || '[image]', false);
     }
 
     // Build API messages (strip image base64 for non-vision turns)
@@ -402,7 +404,7 @@ export async function POST(req: NextRequest) {
     if (!response.ok) {
       const errText = await response.text();
       console.error('[Dal] Groq error:', response.status, errText);
-      return NextResponse.json({ error: 'Dal had a hiccup. Try again.' }, { status: 502 });
+      return NextResponse.json({ error: 'Could not reach Dal right now. Please try again.' }, { status: 502 });
     }
 
     const data      = await response.json();
@@ -461,16 +463,16 @@ export async function POST(req: NextRequest) {
 
       const replyText = (msg.content?.trim()) ||
         (builtItems.length > 0
-          ? "Sharp! I don put am for cart — tap below to review and checkout! 🛵"
+          ? "Your cart is ready — tap below to review and checkout."
           : trackedOrder
-          ? `Here's your order update 👆`
+          ? "Here is your order update."
           : blockedClosed
-          ? "That vendor don close — make I help you schedule am? Just tell me when you wan receive am."
+          ? "That vendor is currently closed. Would you like to schedule your order or pick something else?"
           : whatsappHandoff
-          ? "I've put together your complaint for our support team. Tap below to continue on WhatsApp — a real person will sort it out quickly. No vex! 🙏"
-          : "Hmm, I no fit find that for menu right now. Tell me again wetin you want?");
+          ? "I've prepared your complaint for our support team. Tap below to continue on WhatsApp — a real person will resolve it quickly."
+          : "I could not find that on the menu right now. Could you tell me more about what you are looking for?");
 
-      logChatTurn(sessionId!, city, 'assistant', replyText, builtItems.length > 0);
+      logChatTurn(sessionId || '', city, 'assistant', replyText, builtItems.length > 0);
 
       return NextResponse.json({
         reply: replyText,
@@ -482,13 +484,14 @@ export async function POST(req: NextRequest) {
     }
 
     // ── PLAIN TEXT REPLY ──────────────────────────────────────────────────────
-    const textBlock = msg.content?.trim() || "Sorry, I no hear you well. Try again!";
-    logChatTurn(sessionId!, city, 'assistant', textBlock, false);
+    const textBlock = msg.content?.trim() || "I did not catch that. Could you try again?";
+    logChatTurn(sessionId || '', city, 'assistant', textBlock, false);
     return NextResponse.json({ reply: textBlock, order: null, trackedOrder: null });
 
   } catch (err) {
     console.error('[Dal] Error:', err);
-    return NextResponse.json({ error: 'Something went wrong. Try again.' }, { status: 500 });
+    return NextResponse.json({ error: 'Dal is temporarily unavailable. Please try again.' }, { status: 500 });
   }
 }
+
 
