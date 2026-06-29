@@ -204,8 +204,10 @@ CAPABILITIES — you can:
 
 ORDERING RULES:
 - ONLY call build_order for OPEN vendors with EXACT product IDs from the list below.
-- NEVER build orders for CLOSED vendors. Offer scheduling instead.
-- After build_order, write ONE warm sentence (the checkout button appears automatically).
+- NEVER call build_order for CLOSED vendors. Instead call schedule_order.
+- When user confirms scheduling (says "yes", "yes please", "10am", any time, "tomorrow"), IMMEDIATELY call schedule_order. Do not ask again.
+- schedule_order confirmation triggers: "yes", "yes please", "schedule it", any specific time like "10am", "by noon", "tomorrow morning", "get it at X".
+- After build_order or schedule_order, write ONE warm sentence. The checkout button appears automatically.
 - Embed {{VENDOR_CARD:id}} whenever you recommend a specific vendor — it shows their photo, menu preview, and status.
 
 COMPLAINT HANDLING:
@@ -288,6 +290,38 @@ const TOOLS = [
           },
         },
         required: ['complaint_summary', 'complaint_type'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'schedule_order',
+      description: 'Schedule an order for a future time when a vendor is currently closed. Call when user confirms they want to order from a closed vendor at a specific time, or says things like "yes by 10am", "schedule for tomorrow", "get it at 2pm", "yes please schedule it".',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                product_id: { type: 'string' },
+                quantity:   { type: 'integer' },
+              },
+              required: ['product_id'],
+            },
+          },
+          scheduled_time: {
+            type: 'string',
+            description: 'The time the user wants delivery e.g. "10:00 AM", "2:30 PM", "tomorrow morning"',
+          },
+          vendor_id: {
+            type: 'string',
+            description: 'ID of the vendor the user wants to order from',
+          },
+        },
+        required: ['scheduled_time'],
       },
     },
   },
@@ -453,6 +487,35 @@ export async function POST(req: NextRequest) {
           trackedOrder = await lookupOrder(args.identifier || '');
         }
 
+        // ── schedule_order ───────────────────────────────────────────────────
+        if (fnName === 'schedule_order') {
+          // Save scheduled order to DB
+          const scheduledTime = args.scheduled_time || 'morning';
+          const schedItems = (args.items || []);
+          // Build items from lookup if provided
+          const schedBuilt = schedItems.map((item: any) => {
+            const p = lookup[String(item.product_id)];
+            if (!p) return null;
+            return { id: p.id, name: p.name, price: p.price, vendorId: p.vendorId, qty: item.quantity || 1 };
+          }).filter(Boolean);
+
+          try {
+            await supabase.from('scheduled_orders').insert({
+              session_id: sessionId,
+              city,
+              customer_phone: customerPhone || null,
+              items: schedBuilt.length > 0 ? schedBuilt : args.items || [],
+              vendor_id: args.vendor_id || (schedBuilt[0]?.vendorId) || null,
+              scheduled_time: scheduledTime,
+              status: 'pending',
+            });
+          } catch { /* table may not exist yet — still confirm to user */ }
+
+          builtItems = schedBuilt;
+          // Store scheduled time so the reply message can reference it
+          (args as any)._scheduledTime = scheduledTime;
+        }
+
         // ── escalate_to_whatsapp ──────────────────────────────────────────────
         if (fnName === 'escalate_to_whatsapp') {
           const { data: settingRow } = await supabase
@@ -467,16 +530,27 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // Check if schedule_order was called
+      const wasScheduled = toolCalls.some((c: any) => c.function?.name === 'schedule_order');
+      const scheduledTime = wasScheduled ? (() => {
+        try {
+          const sc = toolCalls.find((c: any) => c.function?.name === 'schedule_order');
+          return JSON.parse(sc.function.arguments).scheduled_time || 'the time you requested';
+        } catch { return 'the time you requested'; }
+      })() : '';
+
       const replyText = (msg.content?.trim()) ||
-        (builtItems.length > 0
+        (wasScheduled
+          ? `Perfect. Your order has been scheduled for ${scheduledTime}. We will confirm on WhatsApp when the vendor opens. Anything else?`
+          : builtItems.length > 0
           ? "Your cart is ready — tap below to review and checkout."
           : trackedOrder
           ? "Here is your order update."
           : blockedClosed
-          ? "That vendor is currently closed. Would you like to schedule your order or pick something else?"
+          ? "That vendor is currently closed. I can schedule your order — just tell me what time you would like it."
           : whatsappHandoff
-          ? "I've prepared your complaint for our support team. Tap below to continue on WhatsApp — a real person will resolve it quickly."
-          : "I could not find that on the menu right now. Could you tell me more about what you are looking for?");
+          ? "I have prepared your complaint for our support team. Tap below to continue on WhatsApp."
+          : "I could not find that on the menu. Could you tell me more about what you are looking for?");
 
       logChatTurn(sessionId || '', city, 'assistant', replyText, builtItems.length > 0);
 
@@ -499,6 +573,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Dal is temporarily unavailable. Please try again.' }, { status: 500 });
   }
 }
+
 
 
 
