@@ -5,12 +5,12 @@ import { useCart } from '../CartContext';
 import { track } from '../../lib/trackEvent';
 
 const SUGGESTIONS = [
-  "What's good for lunch? 🍽️",
+  "What's good for lunch?",
   "I have ₦1,500 — what fits?",
-  "Something spicy 🌶️",
+  "Something spicy",
   "Where's my order?",
-  "I want to complain 😤",
-  "Surprise me!",
+  "Surprise me",
+  "Best seller right now",
 ];
 
 const SESSIONS_KEY = 'instadal_dal_sessions';
@@ -178,11 +178,11 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
   function buildGreeting() {
     const noOpen = vendors.length === 0;
     const allClosed = noOpen && closedCount > 0;
-    if (allClosed) return `Hey! I'm Dal 👋 — ${city ? 'vendors in ' + city : 'vendors here'} are closed right now, but I can help you schedule for later. What are you craving?`;
-    if (noOpen)    return `Hey! I'm Dal 👋 — no vendors in ${city || 'this area'} yet. We're growing fast! Try switching city, or check back soon.`;
-    if (locationSource === 'gps' && city) return `Hey! I'm Dal 👋 — locked in on ${city} from your GPS. I know every vendor and menu here. What should we eat? 😋`;
-    if (locationSource === 'manual' && city) return `Hey! I'm Dal 👋 — your ${city} food guide. Every vendor, every menu, right now. What are you feeling?`;
-    return `Hey! I'm Dal 👋 — your personal Instadal food guide. I can help you order, track your food, handle complaints, or just help you decide what to eat. What's up?`;
+    if (allClosed) return `Hey! I'm Dal  — ${city ? 'vendors in ' + city : 'vendors here'} are closed right now, but I can help you schedule for later. What are you craving?`;
+    if (noOpen)    return `Hey! I'm Dal  — no vendors in ${city || 'this area'} yet. We're growing fast! Try switching city, or check back soon.`;
+    if (locationSource === 'gps' && city) return `Hey! I'm Dal  — locked in on ${city} from your GPS. I know every vendor and menu here. What should we eat? `;
+    if (locationSource === 'manual' && city) return `Hey! I'm Dal  — your ${city} food guide. Every vendor, every menu, right now. What are you feeling?`;
+    return `Hey! I'm Dal  — your personal Instadal food guide. I can help you order, track your food, handle complaints, or just help you decide what to eat. What's up?`;
   }
 
   function startNewChat() {
@@ -250,10 +250,8 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: apiMessages,
-          vendors,
           city,
           locationSource,
-          closedCount,
           sessionId: activeId,
           nickname: localStorage.getItem('instadal_nickname') || '',
           phone: JSON.parse(localStorage.getItem('instadal_customer_details') || '{}').phone || '',
@@ -261,7 +259,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
       });
 
       const data = await res.json();
-      const reply = res.ok && data.reply ? data.reply : (data.error || 'Sorry, had a hiccup. Try again!');
+      const reply = res.ok && data.reply ? data.reply : (data.error || 'Could not connect. Please try again.');
 
       // Word-by-word reveal
       const words = reply.split(' ');
@@ -285,7 +283,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
         setTimeout(() => {
           setMessages(prev => [...prev, {
             role: 'assistant',
-            text: '💬 I\'ve prepared everything for our support team. Tap below to continue on WhatsApp where a real person can help you further.',
+            text: ' I\'ve prepared everything for our support team. Tap below to continue on WhatsApp where a real person can help you further.',
             whatsappLink: `https://wa.me/${waNum}?text=${encodeURIComponent(data.whatsappMessage || 'Hi, I need help with my Instadal order.')}`,
           }]);
         }, 500);
@@ -378,7 +376,7 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                       <p className="text-xs font-bold text-gray-900 truncate">{s.title}</p>
                       <p className="text-[10px] text-gray-400">{relativeTime(s.updatedAt)}</p>
                     </div>
-                    <button onClick={e => deleteSession(s.id, e)} className="text-gray-300 hover:text-red-400 transition-colors font-black text-sm shrink-0 opacity-0 group-hover:opacity-100">✕</button>
+                    <button onClick={e => deleteSession(s.id, e)} className="text-gray-300 hover:text-red-400 transition-colors font-black text-sm shrink-0 opacity-0 group-hover:opacity-100"></button>
                   </div>
                 ))}
               </div>
@@ -412,8 +410,8 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
                                     {msg.trackedOrder.status === 'pending' ? 'Being prepared' :
                                      msg.trackedOrder.status === 'confirmed' ? 'Confirmed' :
                                      msg.trackedOrder.status === 'ready' ? 'Ready for pickup' :
-                                     msg.trackedOrder.status === 'on_the_way' ? '🛵 On the way!' :
-                                     msg.trackedOrder.status === 'delivered' ? '✅ Delivered' :
+                                     msg.trackedOrder.status === 'on_the_way' ? ' On the way!' :
+                                     msg.trackedOrder.status === 'delivered' ? ' Delivered' :
                                      msg.trackedOrder.status}
                                   </p>
                                 </div>
@@ -532,3 +530,4 @@ export default function DalWidget({ vendors = [], city = '', locationSource = 'u
     </>
   );
 }
+
