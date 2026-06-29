@@ -354,18 +354,24 @@ export async function POST(req: NextRequest) {
 
     const lastUserText = (lastMsg?.content || '').toLowerCase();
 
-    // Fetch vendors + context first
-    const [
-      { vendors, closedCount },
-      trendingCtx,
-      personalCtx,
-    ] = await Promise.all([
-      getVendorsWithProducts(city || 'Awka'),
-      getTrendingContext(city || 'Awka'),
-      getPersonalizationContext(customerPhone, nickname, city || 'Awka'),
-    ]);
+    // Fetch vendors + context — each wrapped so one failure never kills Dal
+    let vendors: any[] = [];
+    let closedCount = 0;
+    let trendingCtx = '';
+    let personalCtx = '';
 
-    // Now we can safely check vendors.length
+    try {
+      const result = await getVendorsWithProducts(city || 'Awka');
+      vendors     = result.vendors     || [];
+      closedCount = result.closedCount || 0;
+    } catch (e) {
+      console.error('[Dal] getVendorsWithProducts failed:', e);
+    }
+
+    try { trendingCtx     = await getTrendingContext(city || 'Awka'); }          catch {}
+    try { personalCtx     = await getPersonalizationContext(customerPhone, nickname, city || 'Awka'); } catch {}
+
+    // Safe to check vendors now
     let webCtx = '';
     const needsWebSearch = lastUserText.includes('price') || lastUserText.includes('menu') ||
       lastUserText.includes('near me') || lastUserText.includes('open now') ||
@@ -493,5 +499,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Dal is temporarily unavailable. Please try again.' }, { status: 500 });
   }
 }
+
 
 
